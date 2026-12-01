@@ -82,15 +82,18 @@ interface DevMisainaLogoProps {
 }
 
 /**
- * Logo officiel DevMisaina (DM) — Signature développeur
- * Monogramme géométrique D + M avec tracé animé au survol
+ * Logo monogramme DM — Signature visuelle sans texte
  */
 export const DevMisainaLogo: React.FC<DevMisainaLogoProps> = ({
   size = 30,
   className = '',
 }) => {
   return (
-    <span className={`mh-logo-interactive inline-flex items-center gap-2.5 select-none ${className}`}>
+    <span
+      className={`mh-logo-interactive inline-flex items-center select-none ${className}`}
+      aria-label="DM"
+      title="DM"
+    >
       <svg
         width={size}
         height={size}
@@ -134,14 +137,6 @@ export const DevMisainaLogo: React.FC<DevMisainaLogoProps> = ({
           strokeLinejoin="round"
         />
       </svg>
-      <span className="inline-flex flex-col leading-none">
-        <span className="font-display text-sm font-bold tracking-tight text-[#24180f] dark:text-[#f6f2e7] whitespace-nowrap">
-          DevMisaina
-        </span>
-        <span className="font-mono text-[11px] text-[#706052] dark:text-[#ada393] whitespace-nowrap">
-          DM Engineering
-        </span>
-      </span>
     </span>
   );
 };
@@ -302,11 +297,10 @@ export const MhubIntroOverlay: React.FC<MhubIntroOverlayProps> = ({ visible, onC
           ))}
         </strong>
 
-        {/* DevMisaina Signature Caption */}
+        {/* Caption + DM Monogram */}
         <div className="mh-intro-caption flex items-center gap-2 font-mono text-xs text-[#706052] dark:text-[#ada393]">
-          <span>ERP Madagascar</span>
-          <span aria-hidden="true">·</span>
-          <span>Développé par DevMisaina (DM)</span>
+          <span>ERP Madagascar · Ariary (MGA)</span>
+          <DevMisainaLogo size={20} />
         </div>
 
         {/* 2px Progress Line */}

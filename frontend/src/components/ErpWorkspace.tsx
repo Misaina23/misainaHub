@@ -3,7 +3,6 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
-  ArrowRight,
   BarChart3,
   Briefcase,
   Building2,
@@ -11,12 +10,15 @@ import {
   Container,
   CreditCard,
   Database,
+  FileCheck2,
   FileText,
   FolderKanban,
+  HeartHandshake,
   Info,
   KeyRound,
   LayoutDashboard,
   Lock,
+  LogOut,
   Menu,
   Moon,
   Package,
@@ -32,14 +34,15 @@ import {
   X,
 } from 'lucide-react';
 import { DevMisainaLogo, MhubLogo } from './BrandLogos';
+import { DocumentsSignatureModule } from './DocumentsSignatureModule';
+import { EntraideModule } from './EntraideModule';
+import { computeIndicatorProgress, ProjectsMealModule } from './ProjectsMealModule';
 import { SELECTABLE_ERP_MODULES } from '../data/modules';
 import type {
   EmployeePayrollEntry,
   ErpModuleKey,
   ErpStatePayload,
   HealthPayload,
-  KanbanTask,
-  OrganizationDirectoryItem,
   PermissionAction,
   PermissionResource,
 } from '../types/erp';
@@ -53,6 +56,8 @@ export type WorkspaceSection =
   | 'projects'
   | 'finance'
   | 'bigdata'
+  | 'documents'
+  | 'entraide'
   | 'permissions'
   | 'architecture';
 
@@ -60,13 +65,13 @@ interface ErpWorkspaceProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onExitErp: () => void;
+  onLogout: () => void;
   activeSection: WorkspaceSection;
   onChangeSection: (section: WorkspaceSection) => void;
   erpState: ErpStatePayload | null;
-  organizations: OrganizationDirectoryItem[];
+  realMemberId: string;
   activeMemberId: string;
   onChangeMemberId: (memberId: string) => void;
-  onOpenOrgPortal: (mode: 'login' | 'register') => void;
   healthState: HealthPayload | null;
   loading: boolean;
   error: string | null;
@@ -87,6 +92,8 @@ const RESOURCE_LABELS: Array<{
   { id: 'projets_kanban', label: 'Projets Kanban', moduleKey: 'projects' },
   { id: 'finance_juridique', label: 'Finance & Juridique', moduleKey: 'finance' },
   { id: 'bigdata_bi', label: 'Big Data & Prévisions BI', moduleKey: 'bigdata' },
+  { id: 'documents_sign', label: 'Documents, Signature & Tampon', moduleKey: 'documents' },
+  { id: 'entraide_social', label: 'Entraide (Formations & Dons)', moduleKey: 'entraide' },
   { id: 'permissions_admin', label: 'Équipe & Permissions' },
 ];
 
@@ -111,6 +118,8 @@ const NAV_ITEMS: Array<{
   { id: 'inventory', label: 'Achats & Stocks', icon: Package, resource: 'achats_stocks', moduleKey: 'inventory' },
   { id: 'projects', label: 'Projets Kanban', icon: FolderKanban, resource: 'projets_kanban', moduleKey: 'projects' },
   { id: 'finance', label: 'Finance & Audit', icon: Scale, resource: 'finance_juridique', moduleKey: 'finance' },
+  { id: 'documents', label: 'Documents & Signature', icon: FileCheck2, resource: 'documents_sign', moduleKey: 'documents' },
+  { id: 'entraide', label: 'Entraide & Formations', icon: HeartHandshake, resource: 'entraide_social', moduleKey: 'entraide' },
   { id: 'bigdata', label: 'Big Data & BI', icon: Activity, resource: 'bigdata_bi', moduleKey: 'bigdata' },
   { id: 'permissions', label: 'Équipe & Permissions', icon: KeyRound, resource: 'permissions_admin' },
   { id: 'architecture', label: 'Docker & Services', icon: Container },
@@ -120,13 +129,13 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   theme,
   onToggleTheme,
   onExitErp,
+  onLogout,
   activeSection,
   onChangeSection,
   erpState,
-  organizations,
+  realMemberId,
   activeMemberId,
   onChangeMemberId,
-  onOpenOrgPortal,
   healthState,
   loading,
   error,
@@ -143,6 +152,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   const [newRoleDesc, setNewRoleDesc] = useState('');
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
+  const [invitePassword, setInvitePassword] = useState('');
   const [inviteDept, setInviteDept] = useState('Opérations');
   const [inviteRoleId, setInviteRoleId] = useState('role-sales');
 
@@ -167,13 +177,25 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   const [skuQty, setSkuQty] = useState('15');
   const [skuPrice, setSkuPrice] = useState('350000');
 
-  const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [newTaskProject, setNewTaskProject] = useState('Opérations');
+  const realMember = useMemo(() => {
+    if (!erpState) return null;
+    return erpState.members.find((m) => m.id === realMemberId) || erpState.members[0] || null;
+  }, [erpState, realMemberId]);
+
+  const realRole = useMemo(() => {
+    if (!erpState || !realMember) return null;
+    return erpState.roles.find((r) => r.id === realMember.roleId) || erpState.roles[0] || null;
+  }, [erpState, realMember]);
+
+  const canImpersonate = Boolean(realRole?.permissions?.permissions_admin?.update);
 
   const activeMember = useMemo(() => {
     if (!erpState) return null;
-    return erpState.members.find((m) => m.id === activeMemberId) || erpState.members[0] || null;
-  }, [erpState, activeMemberId]);
+    if (canImpersonate) {
+      return erpState.members.find((m) => m.id === activeMemberId) || realMember || null;
+    }
+    return realMember || null;
+  }, [erpState, activeMemberId, canImpersonate, realMember]);
 
   const activeRole = useMemo(() => {
     if (!erpState || !activeMember) return null;
@@ -187,7 +209,16 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
 
   const enabledModules = useMemo<ErpModuleKey[]>(
     () =>
-      erpState?.enabledModules || ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata'],
+      erpState?.enabledModules || [
+        'hr',
+        'sales',
+        'inventory',
+        'projects',
+        'finance',
+        'bigdata',
+        'documents',
+        'entraide',
+      ],
     [erpState]
   );
 
@@ -293,18 +324,6 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
     setShowSkuForm(false);
   };
 
-  const handleCreateTask = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newTaskTitle.trim()) return;
-    await runAction('add-task', '/api/v1/projects/tasks', 'POST', {
-      projectName: newTaskProject,
-      title: newTaskTitle,
-      assignee: activeMember?.fullName || 'Équipe',
-      priority: 'Normale',
-    });
-    setNewTaskTitle('');
-  };
-
   const handleCreateRole = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRoleName.trim()) return;
@@ -318,15 +337,17 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
 
   const handleInviteMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inviteName.trim() || !inviteEmail.trim()) return;
+    if (!inviteName.trim() || !inviteEmail.trim() || invitePassword.length < 6) return;
     await runAction('add-member', '/api/v1/rbac/members', 'POST', {
       fullName: inviteName.trim(),
       email: inviteEmail.trim(),
+      password: invitePassword,
       department: inviteDept.trim(),
       roleId: inviteRoleId,
     });
     setInviteName('');
     setInviteEmail('');
+    setInvitePassword('');
   };
 
   const inspectedRole =
@@ -348,37 +369,21 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
         </div>
 
         {/* Isolated Organization Space Card */}
-        <div className="rounded-lg border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-3 space-y-2">
+        <div className="rounded-lg border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-3 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-medium text-[#124c2a] dark:text-[#4da46b] inline-flex items-center gap-1">
-              <Building2 className="w-3 h-3" /> Espace isolé
+              <Building2 className="w-3 h-3" /> Espace privé
             </span>
             <span className="font-mono text-[10px] uppercase font-semibold text-[#706052] dark:text-[#ada393]">
               {erpState?.plan || 'premium'}
             </span>
           </div>
           <div className="text-xs font-bold truncate">
-            {erpState?.name || 'MadaTech Distribution SARL'}
+            {erpState?.name || 'Mon espace'}
           </div>
           <div className="font-mono text-[11px] text-[#706052] dark:text-[#ada393] truncate">
-            {erpState?.structureType} · {erpState?.city} · NIF {erpState?.nif}
-          </div>
-          <div className="pt-1 flex gap-1.5">
-            <button
-              type="button"
-              onClick={() => onOpenOrgPortal('login')}
-              className="flex-1 rounded border border-[#e9e2d4] dark:border-white/15 px-2 py-1 text-[11px] font-semibold hover:border-[#c2400c] transition-colors cursor-pointer"
-            >
-              Changer ({organizations.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenOrgPortal('register')}
-              className="rounded bg-[#24180f] dark:bg-[#f6f2e7] text-[#fffcf1] dark:text-[#140e0a] px-2 py-1 text-[11px] font-semibold cursor-pointer"
-              title="Créer un nouvel espace entreprise"
-            >
-              + Entreprise
-            </button>
+            {erpState?.structureType} · {erpState?.city}
+            {erpState?.nif ? ` · NIF ${erpState.nif}` : ''}
           </div>
         </div>
 
@@ -418,37 +423,58 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
 
       <div className="space-y-3 pt-4 border-t border-[#e9e2d4] dark:border-white/10 mt-4">
         <div className="space-y-1">
-          <label htmlFor="active-member" className="text-[11px] font-medium text-[#706052] dark:text-[#ada393]">
-            Collaborateur connecté (RBAC)
-          </label>
-          <select
-            id="active-member"
-            value={activeMember?.id || ''}
-            onChange={(e) => onChangeMemberId(e.target.value)}
-            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-2.5 py-1.5 text-xs font-medium"
-          >
-            {(erpState?.members || []).map((m) => {
-              const r = erpState?.roles.find((rl) => rl.id === m.roleId);
-              return (
-                <option key={m.id} value={m.id}>
-                  {m.fullName} — {r?.name || 'Membre'}
-                </option>
-              );
-            })}
-          </select>
+          {canImpersonate && (erpState?.members.length || 0) > 1 ? (
+            <>
+              <label htmlFor="active-member" className="text-[11px] font-medium text-[#706052] dark:text-[#ada393]">
+                Aperçu RBAC collaborateur
+              </label>
+              <select
+                id="active-member"
+                value={activeMember?.id || ''}
+                onChange={(e) => onChangeMemberId(e.target.value)}
+                className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-2.5 py-1.5 text-xs font-medium"
+              >
+                {(erpState?.members || []).map((m) => {
+                  const r = erpState?.roles.find((rl) => rl.id === m.roleId);
+                  return (
+                    <option key={m.id} value={m.id}>
+                      {m.fullName} — {r?.name || 'Membre'}
+                    </option>
+                  );
+                })}
+              </select>
+            </>
+          ) : (
+            <div className="rounded-lg border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] px-3 py-2">
+              <div className="text-xs font-semibold truncate">{activeMember?.fullName}</div>
+              <div className="text-[11px] text-[#706052] dark:text-[#ada393] truncate">
+                {activeMember?.email}
+              </div>
+            </div>
+          )}
           <div className="text-[11px] text-[#706052] dark:text-[#ada393] truncate">
             Rôle : <span className="font-semibold text-[#24180f] dark:text-[#f6f2e7]">{activeRole?.name}</span>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onExitErp}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-2 text-xs font-semibold hover:bg-[#f6f2e7] dark:hover:bg-[#2a221d] transition-colors cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Retour à l’accueil
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onExitErp}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-2.5 py-2 text-xs font-semibold hover:bg-[#f6f2e7] dark:hover:bg-[#2a221d] transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Accueil
+          </button>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#c6001e]/30 bg-white dark:bg-[#1e1712] px-2.5 py-2 text-xs font-semibold text-[#c6001e] hover:bg-[#c6001e]/10 transition-colors cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Déconnexion
+          </button>
+        </div>
 
         <div className="pt-1 flex items-center justify-between">
           <DevMisainaLogo size={24} />
@@ -547,14 +573,6 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => onOpenOrgPortal('login')}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-1.5 text-xs font-medium hover:border-[#c2400c] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Building2 className="w-3.5 h-3.5 text-[#c2400c] dark:text-[#ef6c22]" />
-              Espaces ({organizations.length})
-            </button>
-            <button
-              type="button"
               onClick={() => void onRefresh()}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-1.5 text-xs font-medium hover:border-[#c2400c] transition-colors cursor-pointer whitespace-nowrap"
             >
@@ -623,9 +641,11 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                    {hasModule('sales') && (
+                    {(hasModule('sales') || hasModule('finance') || hasModule('entraide')) && (
                       <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5">
-                        <div className="text-xs text-[#706052] dark:text-[#ada393]">CA Encaissé (TTC)</div>
+                        <div className="text-xs text-[#706052] dark:text-[#ada393]">
+                          {hasModule('sales') ? 'CA Encaissé (TTC)' : 'Recettes Finance (Ariary)'}
+                        </div>
                         <div className="mt-2 font-mono text-2xl font-bold text-[#124c2a] dark:text-[#4da46b] tabular-nums">
                           {formatCompactMga(metrics.paidRevenue)}
                         </div>
@@ -663,10 +683,41 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                       <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5">
                         <div className="text-xs text-[#706052] dark:text-[#ada393]">Projets &amp; Missions</div>
                         <div className="mt-2 font-mono text-2xl font-bold tabular-nums">
-                          {erpState.tasks.length} tâches
+                          {(erpState.mealIndicators || []).length} indicateur(s)
                         </div>
                         <div className="mt-1 text-xs text-[#706052] dark:text-[#ada393]">
-                          {erpState.tasks.filter((t) => t.columnStatus === 'in_progress').length} en cours · {erpState.tasks.filter((t) => t.columnStatus === 'done').length} terminées
+                          {(erpState.mealIndicators || []).length > 0
+                            ? `${Math.round(
+                                (erpState.mealIndicators || []).reduce(
+                                  (acc, item) => acc + computeIndicatorProgress(item),
+                                  0
+                                ) / (erpState.mealIndicators || []).length
+                              )}% cible MEAL · ${erpState.tasks.length} activités`
+                            : `${erpState.tasks.length} activité(s) · ${(erpState.mealLogs || []).length} retour(s) MEAL`}
+                        </div>
+                      </div>
+                    )}
+
+                    {hasModule('documents') && (
+                      <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5">
+                        <div className="text-xs text-[#706052] dark:text-[#ada393]">Documents &amp; Visas</div>
+                        <div className="mt-2 font-mono text-2xl font-bold tabular-nums">
+                          {(erpState.documents || []).filter((d) => d.status === 'Signé & Tamponné').length}/{(erpState.documents || []).length} signés
+                        </div>
+                        <div className="mt-1 text-xs text-[#706052] dark:text-[#ada393]">
+                          Signature auto &amp; tampon en ligne
+                        </div>
+                      </div>
+                    )}
+
+                    {hasModule('entraide') && (
+                      <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5">
+                        <div className="text-xs text-[#706052] dark:text-[#ada393]">Entraide &amp; Formations</div>
+                        <div className="mt-2 font-mono text-2xl font-bold text-[#124c2a] dark:text-[#4da46b] tabular-nums">
+                          {(erpState.trainings || []).length} sessions
+                        </div>
+                        <div className="mt-1 text-xs text-[#706052] dark:text-[#ada393]">
+                          {(erpState.distributions || []).length} distribution(s) suivie(s)
                         </div>
                       </div>
                     )}
@@ -860,7 +911,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                       </div>
                     )}
 
-                    {/* Projects Summary Widget if projects enabled and sales disabled */}
+                    {/* Projects MEAL Summary Widget if projects enabled and sales disabled */}
                     {hasModule('projects') && !hasModule('sales') && (
                       <div className="lg:col-span-6 rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4">
                         <div className="flex items-center justify-between">
@@ -873,13 +924,34 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                             onClick={() => onChangeSection('projects')}
                             className="text-xs font-semibold text-[#c2400c] dark:text-[#ef6c22] hover:underline cursor-pointer"
                           >
-                            Ouvrir Kanban →
+                            Ouvrir MEAL &amp; Kanban →
                           </button>
                         </div>
-                        {erpState.tasks.length === 0 ? (
+                        {(erpState.mealIndicators || []).length === 0 && erpState.tasks.length === 0 ? (
                           <p className="py-8 text-center text-xs text-[#706052] dark:text-[#ada393]">
-                            Aucune tâche enregistrée dans cet espace.
+                            Aucun indicateur MEAL ou activité enregistré dans cet espace.
                           </p>
+                        ) : (erpState.mealIndicators || []).length > 0 ? (
+                          <div className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                            {(erpState.mealIndicators || []).slice(0, 5).map((ind) => (
+                              <div key={ind.id} className="py-3 flex items-center justify-between gap-3 text-xs">
+                                <div>
+                                  <div className="font-semibold">
+                                    <span className="font-mono text-[#c2400c] dark:text-[#ef6c22] mr-1.5">
+                                      {ind.code}
+                                    </span>
+                                    {ind.title}
+                                  </div>
+                                  <div className="text-[#706052] dark:text-[#ada393]">
+                                    Baseline {ind.baselineValue} → Réalisé {ind.actualValue} / Cible {ind.targetValue} {ind.unit}
+                                  </div>
+                                </div>
+                                <span className="font-mono text-xs font-bold text-[#124c2a] dark:text-[#4da46b] tabular-nums">
+                                  {computeIndicatorProgress(ind)}%
+                                </span>
+                              </div>
+                            ))}
+                          </div>
                         ) : (
                           <div className="divide-y divide-[#e9e2d4] dark:divide-white/10">
                             {erpState.tasks.slice(0, 5).map((task) => (
@@ -1436,126 +1508,21 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                   </div>
                 ))}
 
-              {/* 5. PROJECTS & KANBAN */}
+              {/* 5. PROJECTS & KANBAN (oriented MEAL: Monitoring, Evaluation, Accountability & Learning) */}
               {activeSection === 'projects' &&
                 (!hasModule('projects') ? (
                   renderModuleDisabled('Projets & Kanban')
                 ) : !can('projets_kanban', 'read') ? (
                   renderPermissionRestricted('Projets & Kanban')
                 ) : (
-                  <div className="space-y-6">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div>
-                        <h2 className="font-display text-xl font-bold">Projets, Sprints &amp; Kanban</h2>
-                        <p className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-                          Pilotez vos livrables d’équipe dans l’espace {erpState.name}.
-                        </p>
-                      </div>
-                      {can('projets_kanban', 'create') && (
-                        <form onSubmit={handleCreateTask} className="flex flex-wrap items-center gap-2">
-                          <input
-                            value={newTaskProject}
-                            onChange={(e) => setNewTaskProject(e.target.value)}
-                            className="rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-2 text-xs w-40"
-                            placeholder="Projet"
-                          />
-                          <input
-                            required
-                            value={newTaskTitle}
-                            onChange={(e) => setNewTaskTitle(e.target.value)}
-                            className="rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-2 text-xs w-52"
-                            placeholder="Nouvelle tâche Kanban..."
-                          />
-                          <button
-                            type="submit"
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-3.5 py-2 text-xs font-semibold text-[#fefcf4] dark:text-[#1a0b05] cursor-pointer"
-                          >
-                            <Plus className="w-3.5 h-3.5" /> Ajouter
-                          </button>
-                        </form>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-                      {(
-                        [
-                          { id: 'todo', label: 'À faire' },
-                          { id: 'in_progress', label: 'En cours' },
-                          { id: 'review', label: 'En revue' },
-                          { id: 'done', label: 'Terminé' },
-                        ] as const
-                      ).map((col, colIdx, arr) => {
-                        const colTasks = erpState.tasks.filter((t) => t.columnStatus === col.id);
-                        return (
-                          <div
-                            key={col.id}
-                            className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-[#fcf7e8]/70 dark:bg-[#18120e] p-4 space-y-3"
-                          >
-                            <div className="flex items-center justify-between text-xs font-bold">
-                              <span>{col.label}</span>
-                              <span className="font-mono text-[#706052] dark:text-[#ada393]">
-                                {colTasks.length}
-                              </span>
-                            </div>
-                            <div className="space-y-3">
-                              {colTasks.map((task: KanbanTask) => (
-                                <div
-                                  key={task.id}
-                                  className="rounded-lg border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-3.5 space-y-2.5"
-                                >
-                                  <div className="text-[11px] font-mono text-[#706052] dark:text-[#ada393]">
-                                    {task.projectName} · {task.priority}
-                                  </div>
-                                  <div className="text-sm font-semibold leading-snug">{task.title}</div>
-                                  <div className="flex items-center justify-between pt-2 border-t border-[#e9e2d4] dark:border-white/10 text-[11px] text-[#706052] dark:text-[#ada393]">
-                                    <span>{task.assignee}</span>
-                                    {can('projets_kanban', 'update') && (
-                                      <div className="flex items-center gap-1">
-                                        {colIdx > 0 && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              void runAction(
-                                                task.id,
-                                                `/api/v1/projects/tasks/${task.id}`,
-                                                'PATCH',
-                                                { columnStatus: arr[colIdx - 1].id }
-                                              )
-                                            }
-                                            className="p-1 rounded border border-[#e9e2d4] dark:border-white/15 hover:border-[#c2400c] cursor-pointer"
-                                            title="Reculer"
-                                          >
-                                            <ArrowLeft className="w-3 h-3" />
-                                          </button>
-                                        )}
-                                        {colIdx < arr.length - 1 && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              void runAction(
-                                                task.id,
-                                                `/api/v1/projects/tasks/${task.id}`,
-                                                'PATCH',
-                                                { columnStatus: arr[colIdx + 1].id }
-                                              )
-                                            }
-                                            className="p-1 rounded border border-[#e9e2d4] dark:border-white/15 hover:border-[#c2400c] cursor-pointer"
-                                            title="Avancer"
-                                          >
-                                            <ArrowRight className="w-3 h-3" />
-                                          </button>
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  <ProjectsMealModule
+                    erpState={erpState}
+                    activeMemberName={activeMember?.fullName || 'Équipe'}
+                    canCreate={can('projets_kanban', 'create')}
+                    canUpdate={can('projets_kanban', 'update')}
+                    busyAction={busyAction}
+                    onRunAction={runAction}
+                  />
                 ))}
 
               {/* 6. FINANCE, LEGAL & AUDIT TRAIL */}
@@ -1571,8 +1538,68 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                       Finance PCG 2005, Juridique &amp; Journal d’audit
                     </h2>
                     <p className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-                      Traçabilité immuable des opérations pour l’espace {erpState.name}.
+                      Traçabilité immuable des recettes (Ventes &amp; Formations Entraide payantes) et contrats pour l’espace {erpState.name}.
                     </p>
+                  </div>
+
+                  {/* Finance Ledger / Receipts linked to Sales & Entraide Paid Trainings */}
+                  <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-display text-base font-bold flex items-center gap-2">
+                        <CreditCard className="w-4 h-4 text-[#124c2a] dark:text-[#4da46b]" />
+                        Journal des Recettes Ariary (PCG 2005 · Ventes &amp; Entraide)
+                      </h3>
+                      <span className="font-mono text-sm font-bold text-[#124c2a] dark:text-[#4da46b] tabular-nums">
+                        Total encaissé : {formatMga(metrics.paidRevenue)}
+                      </span>
+                    </div>
+                    {erpState.invoices.length === 0 ? (
+                      <p className="text-xs text-[#706052] dark:text-[#ada393]">
+                        Aucune écriture financière enregistrée pour le moment.
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs sm:text-sm text-left">
+                          <thead>
+                            <tr className="border-b border-[#e9e2d4] dark:border-white/10 text-[#706052] dark:text-[#ada393]">
+                              <th className="py-2 font-medium">Pièce</th>
+                              <th className="py-2 font-medium">Libellé / Source</th>
+                              <th className="py-2 font-medium">Canal</th>
+                              <th className="py-2 font-medium text-right">Montant TTC</th>
+                              <th className="py-2 font-medium text-right">État</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                            {erpState.invoices.slice(0, 8).map((inv) => (
+                              <tr key={inv.id}>
+                                <td className="py-2.5 font-mono font-semibold">{inv.invoiceNumber}</td>
+                                <td className="py-2.5">
+                                  <div>{inv.clientName}</div>
+                                  <div className="text-[11px] font-mono text-[#706052] dark:text-[#ada393]">
+                                    {inv.clientNif === 'ENTRAIDE' ? 'Compte 706 · Formation Entraide' : `Compte 701 · NIF ${inv.clientNif}`}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 font-mono text-xs">{inv.paymentMethod} · {inv.paymentReference}</td>
+                                <td className="py-2.5 text-right font-mono font-semibold tabular-nums">
+                                  {formatMga(inv.totalTtcMga)}
+                                </td>
+                                <td className="py-2.5 text-right">
+                                  <span
+                                    className={`text-xs font-semibold ${
+                                      inv.status === 'paid'
+                                        ? 'text-[#124c2a] dark:text-[#4da46b]'
+                                        : 'text-[#c2400c] dark:text-[#ef6c22]'
+                                    }`}
+                                  >
+                                    {inv.status === 'paid' ? 'Encaissée' : 'En attente'}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1847,6 +1874,41 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                   </div>
                 ))}
 
+              {/* 6C. DOCUMENTS EXCHANGE, SIGNATURE & ONLINE STAMP */}
+              {activeSection === 'documents' &&
+                (!hasModule('documents') ? (
+                  renderModuleDisabled('Documents, Signature & Tampon')
+                ) : !can('documents_sign', 'read') ? (
+                  renderPermissionRestricted('Documents, Signature & Tampon')
+                ) : (
+                  <DocumentsSignatureModule
+                    erpState={erpState}
+                    activeMemberName={activeMember?.fullName || 'Signataire'}
+                    canCreate={can('documents_sign', 'create')}
+                    canUpdate={can('documents_sign', 'update')}
+                    canApprove={can('documents_sign', 'approve')}
+                    busyAction={busyAction}
+                    onRunAction={runAction}
+                  />
+                ))}
+
+              {/* 6D. ENTRAIDE (TRAININGS LINKED TO FINANCE & DISTRIBUTIONS) */}
+              {activeSection === 'entraide' &&
+                (!hasModule('entraide') ? (
+                  renderModuleDisabled('Entraide & Formations')
+                ) : !can('entraide_social', 'read') ? (
+                  renderPermissionRestricted('Entraide & Formations')
+                ) : (
+                  <EntraideModule
+                    erpState={erpState}
+                    canCreate={can('entraide_social', 'create')}
+                    canUpdate={can('entraide_social', 'update')}
+                    canApprove={can('entraide_social', 'approve')}
+                    busyAction={busyAction}
+                    onRunAction={runAction}
+                  />
+                ))}
+
               {/* 7. GRANULAR PERMISSIONS & TEAM MANAGEMENT (RBAC) */}
               {activeSection === 'permissions' && (
                 <div className="space-y-6">
@@ -2074,7 +2136,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     {can('permissions_admin', 'create') && (
                       <form
                         onSubmit={handleInviteMember}
-                        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end rounded-lg bg-[#fffcf1] dark:bg-[#140e0a] border border-[#e9e2d4] dark:border-white/10 p-4"
+                        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end rounded-lg bg-[#fffcf1] dark:bg-[#140e0a] border border-[#e9e2d4] dark:border-white/10 p-4"
                       >
                         <div>
                           <label className="block text-xs font-medium mb-1">Nom complet</label>
@@ -2094,6 +2156,18 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                             value={inviteEmail}
                             onChange={(e) => setInviteEmail(e.target.value)}
                             placeholder="koloina@entreprise.mg"
+                            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-2 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium mb-1">Mot de passe (min 6)</label>
+                          <input
+                            required
+                            minLength={6}
+                            type="password"
+                            value={invitePassword}
+                            onChange={(e) => setInvitePassword(e.target.value)}
+                            placeholder="••••••"
                             className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-2 text-xs"
                           />
                         </div>
@@ -2123,7 +2197,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                           type="submit"
                           className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] text-[#fefcf4] dark:text-[#1a0b05] px-4 py-2 text-xs font-semibold cursor-pointer"
                         >
-                          <UserPlus className="w-3.5 h-3.5" /> Inviter
+                          <UserPlus className="w-3.5 h-3.5" /> Créer accès
                         </button>
                       </form>
                     )}
@@ -2170,17 +2244,23 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                                 </select>
                               </td>
                               <td className="py-3 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => onChangeMemberId(m.id)}
-                                  className={`rounded-md px-2.5 py-1 text-xs font-semibold cursor-pointer ${
-                                    activeMember?.id === m.id
-                                      ? 'bg-[#124c2a] text-white'
-                                      : 'border border-[#e9e2d4] dark:border-white/15 hover:border-[#c2400c]'
-                                  }`}
-                                >
-                                  {activeMember?.id === m.id ? 'Session active' : 'Tester cet accès'}
-                                </button>
+                                {canImpersonate ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onChangeMemberId(m.id)}
+                                    className={`rounded-md px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                                      activeMember?.id === m.id
+                                        ? 'bg-[#124c2a] text-white'
+                                        : 'border border-[#e9e2d4] dark:border-white/15 hover:border-[#c2400c]'
+                                    }`}
+                                  >
+                                    {activeMember?.id === m.id ? 'Session active' : 'Tester cet accès'}
+                                  </button>
+                                ) : (
+                                  <span className="text-xs text-[#706052] dark:text-[#ada393]">
+                                    {m.status === 'active' ? 'Actif' : m.status}
+                                  </span>
+                                )}
                               </td>
                             </tr>
                           ))}
@@ -2234,16 +2314,17 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                   <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-[#140e0a] text-[#f6f2e7] p-5 space-y-3">
                     <div className="flex items-center justify-between text-xs font-mono text-[#ada393]">
                       <span>docker-compose.yml · Déploiement complet</span>
-                      <span>Développé par DevMisaina (DM)</span>
+                      <span>MisainaHUB</span>
                     </div>
                     <pre className="text-xs font-mono overflow-x-auto leading-relaxed">
-{`# Lancer toute la stack PostgreSQL 16 + Redis + 6 Microservices + API Gateway + Nginx
+{`# Lancer toute la stack PostgreSQL 16 + Redis + 8 Microservices + API Gateway + Nginx
 docker compose up --build -d
 
-# Isolation multi-entreprises, modules actifs & Big Data :
+# Isolation multi-entreprises, modules actifs, Signature & Entraide :
 # - auth_svc.organizations (enabled_modules) / roles / role_permissions / users
 # - bigdata_svc.ingestion_pipelines / predictive_snapshots
-# - x-organization-id & x-member-id vérifiés sur chaque route API`}
+# - docs_svc.documents | entraide_svc.trainings & distributions
+# - Authorization: Bearer <token> vérifié sur chaque route API`}
                     </pre>
                   </div>
                 </div>

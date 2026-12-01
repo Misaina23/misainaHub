@@ -1,6 +1,5 @@
 // ============================================================================
 // MisainaHUB — Moteur de Paie & Fiscalité Malgache (CNaPS, OSTIE, FMFP, IRSA)
-// Développé par DevMisaina (DM)
 // ============================================================================
 
 export interface PayrollInput {

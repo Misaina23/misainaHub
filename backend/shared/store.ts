@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
@@ -7,7 +8,9 @@ export type ErpModuleKey =
   | 'inventory'
   | 'projects'
   | 'finance'
-  | 'bigdata';
+  | 'bigdata'
+  | 'documents'
+  | 'entraide';
 
 export type PermissionResource =
   | 'rh_paie'
@@ -18,6 +21,8 @@ export type PermissionResource =
   | 'projets_kanban'
   | 'finance_juridique'
   | 'bigdata_bi'
+  | 'documents_sign'
+  | 'entraide_social'
   | 'permissions_admin';
 
 export type PermissionAction = 'read' | 'create' | 'update' | 'delete' | 'approve';
@@ -36,6 +41,7 @@ export interface OrgMemberRecord {
   id: string;
   fullName: string;
   email: string;
+  passwordHash?: string;
   roleId: string;
   department: string;
   status: 'active' | 'invited' | 'suspended';
@@ -115,7 +121,40 @@ export interface KanbanTaskRecord {
   priority: 'Basse' | 'Normale' | 'Haute' | 'Critique';
   columnStatus: 'todo' | 'in_progress' | 'review' | 'done';
   sprintLabel: string;
+  indicatorCode?: string;
+  logicalLevel?: string;
   dueDate: string;
+}
+
+export interface MealIndicatorRecord {
+  id: string;
+  code: string;
+  projectName: string;
+  title: string;
+  logicalLevel: 'Impact' | 'Effet (Outcome)' | 'Produit (Output)' | 'Activité';
+  unit: string;
+  baselineValue: number;
+  baselineDate: string;
+  targetValue: number;
+  actualValue: number;
+  verificationSource: string;
+  frequency: 'Mensuelle' | 'Trimestrielle' | 'Semestrielle' | 'Annuelle';
+  responsible: string;
+  lastMeasuredAt: string;
+  notes?: string;
+}
+
+export interface MealAccountabilityLogRecord {
+  id: string;
+  reference: string;
+  projectName: string;
+  logType: 'Retour bénéficiaire' | 'Leçon apprise' | 'Évaluation terrain' | 'Plainte / Correction';
+  channel: string;
+  summary: string;
+  correctiveAction: string;
+  recordedBy: string;
+  recordedAt: string;
+  status: 'Ouvert' | 'En traitement' | 'Clôturé';
 }
 
 export interface LegalContractRecord {
@@ -165,6 +204,63 @@ export interface BigDataReport {
   }>;
 }
 
+export interface DocumentExchangeRecord {
+  id: string;
+  reference: string;
+  title: string;
+  category: string;
+  targetType: 'Client' | 'Établissement public' | 'Interne';
+  counterparty: string;
+  summaryContent: string;
+  fileName: string;
+  status: 'En attente de visa' | 'Signé & Tamponné';
+  createdAt: string;
+  signedByFirstName?: string;
+  signedByFullName?: string;
+  signedAt?: string;
+  signatureSvgPath?: string;
+  stampApplied?: boolean;
+  stampImageUrl?: string;
+  verificationHash?: string;
+}
+
+export interface EntraideEnrollmentRecord {
+  id: string;
+  participantName: string;
+  phone: string;
+  enrolledAt: string;
+  amountPaidMga: number;
+  paymentMethod: 'Gratuit' | 'MVola' | 'Orange Money' | 'Airtel Money' | 'Virement' | 'Espèces';
+  linkedInvoiceNumber?: string;
+}
+
+export interface EntraideTrainingRecord {
+  id: string;
+  title: string;
+  category: string;
+  trainer: string;
+  sessionDate: string;
+  location: string;
+  capacity: number;
+  isPaid: boolean;
+  feeMga: number;
+  enrollments: EntraideEnrollmentRecord[];
+}
+
+export interface EntraideDistributionRecord {
+  id: string;
+  reference: string;
+  itemName: string;
+  category: string;
+  beneficiaryGroup: string;
+  region: string;
+  quantityDistributed: number;
+  unitLabel: string;
+  unitValueMga: number;
+  distributionDate: string;
+  status: 'Planifiée' | 'En cours' | 'Distribuée';
+}
+
 export interface OrganizationWorkspace {
   id: string;
   slug: string;
@@ -178,6 +274,7 @@ export interface OrganizationWorkspace {
   ownerEmail: string;
   createdAt: string;
   enabledModules: ErpModuleKey[];
+  organizationStampUrl?: string;
   roles: OrgRoleDefinition[];
   members: OrgMemberRecord[];
   employees: EmployeeRecord[];
@@ -186,13 +283,26 @@ export interface OrganizationWorkspace {
   leads: CrmLeadRecord[];
   inventory: InventoryItemRecord[];
   tasks: KanbanTaskRecord[];
+  mealIndicators: MealIndicatorRecord[];
+  mealLogs: MealAccountabilityLogRecord[];
   contracts: LegalContractRecord[];
   auditLogs: AuditLogRecord[];
+  documents: DocumentExchangeRecord[];
+  trainings: EntraideTrainingRecord[];
+  distributions: EntraideDistributionRecord[];
   bigData: BigDataReport;
+}
+
+export interface AuthSessionRecord {
+  token: string;
+  organizationId: string;
+  memberId: string;
+  createdAt: string;
 }
 
 export interface MultiTenantStore {
   organizations: OrganizationWorkspace[];
+  sessions: AuthSessionRecord[];
 }
 
 export const ALL_ERP_MODULES: ErpModuleKey[] = [
@@ -202,19 +312,33 @@ export const ALL_ERP_MODULES: ErpModuleKey[] = [
   'projects',
   'finance',
   'bigdata',
+  'documents',
+  'entraide',
 ];
 
 export const DEFAULT_MODULES_BY_STRUCTURE: Record<
   OrganizationWorkspace['structureType'],
   ErpModuleKey[]
 > = {
-  PME: ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata'],
-  'Grande entreprise': ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata'],
-  Startup: ['hr', 'sales', 'projects', 'finance', 'bigdata'],
-  ONG: ['hr', 'projects', 'finance', 'bigdata'],
-  Association: ['hr', 'projects', 'finance'],
-  Indépendant: ['sales', 'projects', 'finance'],
+  PME: ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata', 'documents'],
+  'Grande entreprise': ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata', 'documents'],
+  Startup: ['hr', 'sales', 'projects', 'finance', 'bigdata', 'documents'],
+  ONG: ['hr', 'projects', 'finance', 'bigdata', 'documents', 'entraide'],
+  Association: ['hr', 'projects', 'finance', 'documents', 'entraide'],
+  Indépendant: ['sales', 'projects', 'finance', 'documents'],
 };
+
+export function generateAutoSignatureSvg(firstName: string): string {
+  const clean = firstName.trim() || 'Signataire';
+  let seed = 0;
+  for (let i = 0; i < clean.length; i++) {
+    seed = (seed * 31 + clean.charCodeAt(i)) % 1000;
+  }
+  const wave1 = 16 + (seed % 14);
+  const wave2 = 42 - (seed % 12);
+  const loopY = 14 + ((seed >> 2) % 15);
+  return `M 12 42 C 26 ${wave1}, 44 ${wave2}, 62 28 C 78 ${loopY}, 94 46, 118 26 C 138 14, 158 44, 184 24 M 24 49 Q 108 42, 198 46`;
+}
 
 export function createFullPermissions(enabled: boolean): RolePermissionsMap {
   const actions = (): Record<PermissionAction, boolean> => ({
@@ -233,6 +357,8 @@ export function createFullPermissions(enabled: boolean): RolePermissionsMap {
     projets_kanban: actions(),
     finance_juridique: actions(),
     bigdata_bi: actions(),
+    documents_sign: actions(),
+    entraide_social: actions(),
     permissions_admin: actions(),
   };
 }
@@ -245,6 +371,8 @@ export function buildDefaultRoles(): OrgRoleDefinition[] {
   hrPerms.conges = { read: true, create: true, update: true, delete: false, approve: true };
   hrPerms.projets_kanban = { read: true, create: true, update: true, delete: false, approve: false };
   hrPerms.bigdata_bi = { read: true, create: false, update: false, delete: false, approve: false };
+  hrPerms.documents_sign = { read: true, create: true, update: true, delete: false, approve: true };
+  hrPerms.entraide_social = { read: true, create: true, update: true, delete: false, approve: true };
 
   const accPerms = createFullPermissions(false);
   accPerms.rh_paie = { read: true, create: false, update: false, delete: false, approve: false };
@@ -252,12 +380,15 @@ export function buildDefaultRoles(): OrgRoleDefinition[] {
   accPerms.achats_stocks = { read: true, create: false, update: false, delete: false, approve: true };
   accPerms.finance_juridique = { read: true, create: true, update: true, delete: false, approve: true };
   accPerms.bigdata_bi = { read: true, create: true, update: false, delete: false, approve: false };
+  accPerms.documents_sign = { read: true, create: true, update: true, delete: false, approve: true };
+  accPerms.entraide_social = { read: true, create: false, update: true, delete: false, approve: true };
 
   const salesPerms = createFullPermissions(false);
   salesPerms.ventes_factures = { read: true, create: true, update: true, delete: false, approve: false };
   salesPerms.crm = { read: true, create: true, update: true, delete: true, approve: false };
   salesPerms.achats_stocks = { read: true, create: false, update: false, delete: false, approve: false };
   salesPerms.projets_kanban = { read: true, create: true, update: true, delete: false, approve: false };
+  salesPerms.documents_sign = { read: true, create: true, update: false, delete: false, approve: false };
 
   return [
     {
@@ -338,6 +469,19 @@ export function computeBigDataReport(org: OrganizationWorkspace): BigDataReport 
       message: `${pendingLeaves.length} demande(s) de congé en attente d’approbation avant clôture paie.`,
     });
   }
+  const laggingMealIndicators = (org.mealIndicators || []).filter((ind) => {
+    const span = ind.targetValue - ind.baselineValue;
+    if (span === 0) return false;
+    const progress = ((ind.actualValue - ind.baselineValue) / span) * 100;
+    return progress < 40;
+  });
+  if (laggingMealIndicators.length > 0) {
+    anomalies.push({
+      severity: 'warning',
+      domain: 'Projets & MEAL',
+      message: `${laggingMealIndicators.length} indicateur(s) MEAL sous 40% d’atteinte par rapport à la baseline/cible.`,
+    });
+  }
   if (anomalies.length === 0) {
     anomalies.push({
       severity: 'info',
@@ -351,6 +495,8 @@ export function computeBigDataReport(org: OrganizationWorkspace): BigDataReport 
     org.invoices.length * 3850 +
     org.inventory.length * 2940 +
     org.tasks.length * 980 +
+    (org.mealIndicators?.length || 0) * 640 +
+    (org.mealLogs?.length || 0) * 320 +
     org.auditLogs.length * 410 +
     12500;
 
@@ -392,366 +538,30 @@ export function computeBigDataReport(org: OrganizationWorkspace): BigDataReport 
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
-const STORE_PATH = path.join(DATA_DIR, 'misainahub-multitenant-v3.json');
+const STORE_PATH = path.join(DATA_DIR, 'misainahub-multitenant-v5.json');
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPassword(password: string, storedHash?: string): boolean {
+  if (!storedHash || !storedHash.includes(':')) return false;
+  const [salt, keyHex] = storedHash.split(':');
+  if (!salt || !keyHex) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const keyBuf = Buffer.from(keyHex, 'hex');
+    if (derived.length !== keyBuf.length) return false;
+    return crypto.timingSafeEqual(derived, keyBuf);
+  } catch {
+    return false;
+  }
+}
 
 function buildInitialOrganizations(): OrganizationWorkspace[] {
-  const org1: OrganizationWorkspace = {
-    id: 'org-madatech',
-    slug: 'madatech-distribution',
-    name: 'MadaTech Distribution SARL',
-    structureType: 'PME',
-    city: 'Antananarivo',
-    nif: '3001849201',
-    stat: '46901 11 2021 0 10492',
-    plan: 'premium',
-    trialDaysRemaining: 7,
-    ownerEmail: 'hery@madatech.mg',
-    createdAt: '2026-10-12',
-    enabledModules: ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata'],
-    roles: buildDefaultRoles(),
-    members: [
-      {
-        id: 'mem-1',
-        fullName: 'Hery Andriamanana',
-        email: 'hery@madatech.mg',
-        roleId: 'role-owner',
-        department: 'Direction Technique',
-        status: 'active',
-        joinedAt: '2026-10-12',
-      },
-      {
-        id: 'mem-2',
-        fullName: 'Mialy Razafindrabe',
-        email: 'mialy.rh@madatech.mg',
-        roleId: 'role-hr',
-        department: 'Ressources Humaines',
-        status: 'active',
-        joinedAt: '2026-10-14',
-      },
-      {
-        id: 'mem-3',
-        fullName: 'Fanja Rakotomalala',
-        email: 'fanja.compta@madatech.mg',
-        roleId: 'role-accountant',
-        department: 'Finance & Comptabilité',
-        status: 'active',
-        joinedAt: '2026-10-15',
-      },
-      {
-        id: 'mem-4',
-        fullName: 'Tovo Rasolofo',
-        email: 'tovo.sales@madatech.mg',
-        roleId: 'role-sales',
-        department: 'Ventes & CRM',
-        status: 'active',
-        joinedAt: '2026-10-18',
-      },
-    ],
-    employees: [
-      {
-        id: 'emp-1',
-        matricule: 'MH-001',
-        fullName: 'Hery Andriamanana',
-        department: 'Direction Technique',
-        jobTitle: 'Architecte Microservices',
-        contractType: 'CDI',
-        grossSalaryMga: 3_200_000,
-        dependents: 2,
-        cnapsNumber: 'CNAPS-MG-88412',
-        ostieNumber: 'OSTIE-44102',
-        hireDate: '2022-03-15',
-        status: 'active',
-      },
-      {
-        id: 'emp-2',
-        matricule: 'MH-002',
-        fullName: 'Fanja Rakotomalala',
-        department: 'Finance & Comptabilité',
-        jobTitle: 'Chef Comptable PCG 2005',
-        contractType: 'CDI',
-        grossSalaryMga: 2_450_000,
-        dependents: 1,
-        cnapsNumber: 'CNAPS-MG-77319',
-        ostieNumber: 'OSTIE-38291',
-        hireDate: '2021-09-01',
-        status: 'active',
-      },
-      {
-        id: 'emp-3',
-        matricule: 'MH-003',
-        fullName: 'Tovo Rasolofo',
-        department: 'Ventes & CRM',
-        jobTitle: 'Responsable Commercial',
-        contractType: 'CDI',
-        grossSalaryMga: 1_850_000,
-        dependents: 3,
-        cnapsNumber: 'CNAPS-MG-65104',
-        ostieNumber: 'OSTIE-29840',
-        hireDate: '2023-01-10',
-        status: 'active',
-      },
-      {
-        id: 'emp-4',
-        matricule: 'MH-004',
-        fullName: 'Mialy Razafindrabe',
-        department: 'Ressources Humaines',
-        jobTitle: 'Gestionnaire Paie & RH',
-        contractType: 'CDI',
-        grossSalaryMga: 1_650_000,
-        dependents: 0,
-        cnapsNumber: 'CNAPS-MG-91022',
-        ostieNumber: 'OSTIE-51204',
-        hireDate: '2023-06-20',
-        status: 'on_leave',
-      },
-    ],
-    leaves: [
-      {
-        id: 'lv-1',
-        employeeId: 'emp-4',
-        employeeName: 'Mialy Razafindrabe',
-        department: 'Ressources Humaines',
-        leaveType: 'Congé annuel payé',
-        startDate: '2026-12-03',
-        endDate: '2026-12-07',
-        daysCount: 5,
-        reason: 'Déplacement familial à Antsirabe',
-        status: 'pending',
-      },
-    ],
-    invoices: [
-      {
-        id: 'inv-1',
-        invoiceNumber: 'FAC-2026-0148',
-        clientName: 'Groupe Filatex Antananarivo',
-        clientNif: '3000491822',
-        subtotalHtMga: 4_500_000,
-        tvaMga: 900_000,
-        totalTtcMga: 5_400_000,
-        paymentMethod: 'MVola',
-        paymentReference: 'MV-9823410',
-        status: 'paid',
-        issuedAt: '2026-11-24',
-        dueAt: '2026-12-09',
-      },
-      {
-        id: 'inv-2',
-        invoiceNumber: 'FAC-2026-0149',
-        clientName: 'Boulangerie Tsara Ivandry',
-        clientNif: '2001948103',
-        subtotalHtMga: 1_250_000,
-        tvaMga: 250_000,
-        totalTtcMga: 1_500_000,
-        paymentMethod: 'Orange Money',
-        paymentReference: 'OM-4419082',
-        status: 'paid',
-        issuedAt: '2026-11-27',
-        dueAt: '2026-12-12',
-      },
-      {
-        id: 'inv-3',
-        invoiceNumber: 'FAC-2026-0150',
-        clientName: 'Clinique Saint-Luc Tamatave',
-        clientNif: '4002819405',
-        subtotalHtMga: 3_200_000,
-        tvaMga: 640_000,
-        totalTtcMga: 3_840_000,
-        paymentMethod: 'Virement',
-        paymentReference: 'EN ATTENTE',
-        status: 'pending',
-        issuedAt: '2026-11-29',
-        dueAt: '2026-12-14',
-      },
-    ],
-    leads: [
-      {
-        id: 'lead-1',
-        companyName: 'Hôtel Colbert Tana',
-        contactName: 'Mme Voahangy R.',
-        phone: '+261 34 12 450 90',
-        city: 'Antananarivo',
-        stage: 'Négociation',
-        estimatedValueMga: 12_500_000,
-      },
-    ],
-    inventory: [
-      {
-        id: 'inv-item-1',
-        sku: 'POS-TERM-01',
-        name: 'Terminal Point de Vente Tactile MGA',
-        category: 'Matériel POS',
-        warehouse: 'Antananarivo - Analakely',
-        quantityOnHand: 24,
-        reorderThreshold: 8,
-        unitPriceMga: 1_450_000,
-        supplierName: 'SinoMada Tech',
-      },
-      {
-        id: 'inv-item-2',
-        sku: 'SOL-INV-5KW',
-        name: 'Onduleur Hybride Solaire 5kVA',
-        category: 'Énergie & Infra',
-        warehouse: 'Tamatave - Port',
-        quantityOnHand: 4,
-        reorderThreshold: 6,
-        unitPriceMga: 2_890_000,
-        supplierName: 'GreenPower Ocean',
-      },
-    ],
-    tasks: [
-      {
-        id: 'tsk-1',
-        projectName: 'Migration Docker PostgreSQL 16',
-        title: 'Configurer réplication & sauvegarde WAL',
-        assignee: 'Hery Andriamanana',
-        priority: 'Haute',
-        columnStatus: 'in_progress',
-        sprintLabel: 'Sprint 14',
-        dueDate: '2026-12-04',
-      },
-      {
-        id: 'tsk-2',
-        projectName: 'Clôture Paie Décembre 2026',
-        title: 'Générer déclarations CNaPS & OSTIE T4',
-        assignee: 'Fanja Rakotomalala',
-        priority: 'Critique',
-        columnStatus: 'todo',
-        sprintLabel: 'Sprint 14',
-        dueDate: '2026-12-08',
-      },
-    ],
-    contracts: [
-      {
-        id: 'ctr-1',
-        title: 'Contrat Hébergement Cloud & Sauvegarde',
-        counterparty: 'DevMisaina Infrastructure',
-        category: 'IT & SLA',
-        expiresAt: '2027-06-30',
-        status: 'Conforme',
-      },
-    ],
-    auditLogs: [
-      {
-        id: 'aud-1',
-        actorName: 'Hery Andriamanana',
-        actorRole: 'Propriétaire / Administrateur',
-        serviceName: 'bigdata-analytics-service',
-        action: 'Pipeline Big Data synchronisé',
-        resourceRef: '6 modules actifs · MadaTech',
-        createdAt: '2026-12-01 09:45:00',
-      },
-    ],
-    bigData: {} as BigDataReport,
-  };
-  org1.bigData = computeBigDataReport(org1);
-
-  // Second organization: Association / ONG without "sales" or "inventory" modules!
-  const org2: OrganizationWorkspace = {
-    id: 'org-fanantenana-assoc',
-    slug: 'association-fanantenana',
-    name: 'Association Fanantenana Madagascar',
-    structureType: 'Association',
-    city: 'Fianarantsoa',
-    nif: '4009218475',
-    stat: '01120 51 2019 0 03184',
-    plan: 'pro',
-    trialDaysRemaining: 7,
-    ownerEmail: 'lala@fanantenana.mg',
-    createdAt: '2026-11-05',
-    // Explicitly NO sales & NO inventory modules selected for this association!
-    enabledModules: ['hr', 'projects', 'finance', 'bigdata'],
-    roles: buildDefaultRoles(),
-    members: [
-      {
-        id: 'fan-mem-1',
-        fullName: 'Lala Raharison',
-        email: 'lala@fanantenana.mg',
-        roleId: 'role-owner',
-        department: 'Coordination Générale',
-        status: 'active',
-        joinedAt: '2026-11-05',
-      },
-      {
-        id: 'fan-mem-2',
-        fullName: 'Bema Ratsimba',
-        email: 'bema@fanantenana.mg',
-        roleId: 'role-hr',
-        department: 'Terrain & Bénévoles',
-        status: 'active',
-        joinedAt: '2026-11-08',
-      },
-    ],
-    employees: [
-      {
-        id: 'fan-emp-1',
-        matricule: 'AF-001',
-        fullName: 'Lala Raharison',
-        department: 'Coordination Générale',
-        jobTitle: 'Coordinatrice Programmes',
-        contractType: 'CDI',
-        grossSalaryMga: 2_100_000,
-        dependents: 2,
-        cnapsNumber: 'CNAPS-MG-31029',
-        ostieNumber: 'OSTIE-21044',
-        hireDate: '2020-05-12',
-        status: 'active',
-      },
-    ],
-    leaves: [
-      {
-        id: 'fan-lv-1',
-        employeeId: 'fan-emp-1',
-        employeeName: 'Lala Raharison',
-        department: 'Coordination Générale',
-        leaveType: 'Mission terrain Haute Matsiatra',
-        startDate: '2026-12-06',
-        endDate: '2026-12-08',
-        daysCount: 3,
-        reason: 'Suivi programme scolaire',
-        status: 'pending',
-      },
-    ],
-    invoices: [],
-    leads: [],
-    inventory: [],
-    tasks: [
-      {
-        id: 'fan-tsk-1',
-        projectName: 'Programme Éducation Rurale',
-        title: 'Rapport trimestriel des dépenses justifiées',
-        assignee: 'Lala Raharison',
-        priority: 'Haute',
-        columnStatus: 'in_progress',
-        sprintLabel: 'Trimestre 4',
-        dueDate: '2026-12-10',
-      },
-    ],
-    contracts: [
-      {
-        id: 'fan-ctr-1',
-        title: 'Convention Financement Programme Éducation',
-        counterparty: 'Partenaire Solidaire',
-        category: 'Subvention ONG',
-        expiresAt: '2027-09-30',
-        status: 'Conforme',
-      },
-    ],
-    auditLogs: [
-      {
-        id: 'fan-aud-1',
-        actorName: 'Lala Raharison',
-        actorRole: 'Propriétaire / Administrateur',
-        serviceName: 'auth-service',
-        action: 'Espace Association configuré (sans module Ventes)',
-        resourceRef: 'Modules: RH, Projets, Finance, Big Data',
-        createdAt: '2026-12-01 07:30:00',
-      },
-    ],
-    bigData: {} as BigDataReport,
-  };
-  org2.bigData = computeBigDataReport(org2);
-
-  return [org1, org2];
+  return [];
 }
 
 let memoryCache: MultiTenantStore | null = null;
@@ -761,16 +571,19 @@ function ensureStoreLoaded(): MultiTenantStore {
   try {
     if (fs.existsSync(STORE_PATH)) {
       const raw = fs.readFileSync(STORE_PATH, 'utf-8');
-      const parsed = JSON.parse(raw) as MultiTenantStore;
-      if (parsed && Array.isArray(parsed.organizations) && parsed.organizations.length > 0) {
-        memoryCache = parsed;
+      const parsed = JSON.parse(raw) as Partial<MultiTenantStore>;
+      if (parsed && Array.isArray(parsed.organizations)) {
+        memoryCache = {
+          organizations: parsed.organizations,
+          sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+        };
         return memoryCache;
       }
     }
   } catch (err) {
-    console.warn('Fallback to initial multi-tenant store:', err);
+    console.warn('Fallback to clean multi-tenant store:', err);
   }
-  memoryCache = { organizations: buildInitialOrganizations() };
+  memoryCache = { organizations: buildInitialOrganizations(), sessions: [] };
   persistStore(memoryCache);
   return memoryCache;
 }
@@ -791,13 +604,10 @@ export function getStore(): MultiTenantStore {
   return ensureStoreLoaded();
 }
 
-export function getOrganizationById(orgId?: string | null): OrganizationWorkspace {
+export function getOrganizationById(orgId?: string | null): OrganizationWorkspace | null {
   const store = ensureStoreLoaded();
-  if (orgId) {
-    const found = store.organizations.find((o) => o.id === orgId);
-    if (found) return found;
-  }
-  return store.organizations[0];
+  if (!orgId) return null;
+  return store.organizations.find((o) => o.id === orgId) || null;
 }
 
 export function updateOrganization(
@@ -806,22 +616,90 @@ export function updateOrganization(
 ): OrganizationWorkspace {
   const store = ensureStoreLoaded();
   const nextStore = structuredClone(store);
-  const target = nextStore.organizations.find((o) => o.id === orgId) || nextStore.organizations[0];
+  const target = nextStore.organizations.find((o) => o.id === orgId);
+  if (!target) {
+    throw new Error('Organisation introuvable.');
+  }
   mutator(target);
   target.bigData = computeBigDataReport(target);
   persistStore(nextStore);
   return target;
 }
 
+export function createSessionForMember(organizationId: string, memberId: string): string {
+  const store = ensureStoreLoaded();
+  const nextStore = structuredClone(store);
+  const token = crypto.randomBytes(32).toString('hex');
+  nextStore.sessions.unshift({
+    token,
+    organizationId,
+    memberId,
+    createdAt: new Date().toISOString(),
+  });
+  nextStore.sessions = nextStore.sessions.slice(0, 200);
+  persistStore(nextStore);
+  return token;
+}
+
+export function resolveSessionToken(token?: string | null): {
+  organization: OrganizationWorkspace;
+  member: OrgMemberRecord;
+  session: AuthSessionRecord;
+} | null {
+  if (!token) return null;
+  const store = ensureStoreLoaded();
+  const session = store.sessions.find((s) => s.token === token);
+  if (!session) return null;
+  const organization = store.organizations.find((o) => o.id === session.organizationId);
+  if (!organization) return null;
+  const member = organization.members.find((m) => m.id === session.memberId);
+  if (!member || member.status === 'suspended') return null;
+  return { organization, member, session };
+}
+
+export function revokeSessionToken(token?: string | null): void {
+  if (!token) return;
+  const store = ensureStoreLoaded();
+  const nextStore = structuredClone(store);
+  nextStore.sessions = nextStore.sessions.filter((s) => s.token !== token);
+  persistStore(nextStore);
+}
+
+export function authenticateMemberByEmail(
+  email: string,
+  password: string
+): { organization: OrganizationWorkspace; member: OrgMemberRecord; token: string } | null {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized || !password) return null;
+  const store = ensureStoreLoaded();
+  for (const org of store.organizations) {
+    const member = org.members.find((m) => m.email.trim().toLowerCase() === normalized);
+    if (member && member.status !== 'suspended' && verifyPassword(password, member.passwordHash)) {
+      const token = createSessionForMember(org.id, member.id);
+      return { organization: org, member, token };
+    }
+  }
+  return null;
+}
+
+export function isEmailAlreadyRegistered(email: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  const store = ensureStoreLoaded();
+  return store.organizations.some((org) =>
+    org.members.some((m) => m.email.trim().toLowerCase() === normalized)
+  );
+}
+
 export function createOrganizationWorkspace(input: {
   companyName: string;
   ownerName: string;
   ownerEmail: string;
+  ownerPassword: string;
   structureType: OrganizationWorkspace['structureType'];
   city: string;
   nif?: string;
   enabledModules?: ErpModuleKey[];
-}): OrganizationWorkspace {
+}): { organization: OrganizationWorkspace; member: OrgMemberRecord; token: string } {
   const store = ensureStoreLoaded();
   const nextStore = structuredClone(store);
   const cleanSlug = input.companyName
@@ -830,11 +708,23 @@ export function createOrganizationWorkspace(input: {
     .replace(/(^-|-$)/g, '');
   const id = `org-${cleanSlug || 'entreprise'}-${Date.now().toString().slice(-4)}`;
   const today = new Date().toISOString().slice(0, 10);
+  const normalizedEmail = input.ownerEmail.trim().toLowerCase();
 
   const selectedModules =
     input.enabledModules && input.enabledModules.length > 0
       ? input.enabledModules
       : DEFAULT_MODULES_BY_STRUCTURE[input.structureType] || ALL_ERP_MODULES;
+
+  const ownerMember: OrgMemberRecord = {
+    id: `mem-${Date.now()}`,
+    fullName: input.ownerName.trim(),
+    email: normalizedEmail,
+    passwordHash: hashPassword(input.ownerPassword),
+    roleId: 'role-owner',
+    department: 'Direction Générale',
+    status: 'active',
+    joinedAt: today,
+  };
 
   const newOrg: OrganizationWorkspace = {
     id,
@@ -842,57 +732,23 @@ export function createOrganizationWorkspace(input: {
     name: input.companyName.trim(),
     structureType: input.structureType,
     city: input.city.trim() || 'Antananarivo',
-    nif: input.nif?.trim() || String(Math.floor(3000000000 + Math.random() * 999999999)),
-    stat: `${Math.floor(40000 + Math.random() * 50000)} 11 2026 0 ${Math.floor(10000 + Math.random() * 89999)}`,
+    nif: input.nif?.trim() || '',
+    stat: '',
     plan: 'premium',
     trialDaysRemaining: 7,
-    ownerEmail: input.ownerEmail.trim(),
+    ownerEmail: normalizedEmail,
     createdAt: today,
     enabledModules: selectedModules,
     roles: buildDefaultRoles(),
-    members: [
-      {
-        id: `mem-${Date.now()}`,
-        fullName: input.ownerName.trim(),
-        email: input.ownerEmail.trim(),
-        roleId: 'role-owner',
-        department: 'Direction Générale',
-        status: 'active',
-        joinedAt: today,
-      },
-    ],
-    employees: [
-      {
-        id: `emp-${Date.now()}`,
-        matricule: 'MH-001',
-        fullName: input.ownerName.trim(),
-        department: 'Direction Générale',
-        jobTitle: input.structureType === 'Association' || input.structureType === 'ONG' ? 'Coordinateur / Président' : 'Dirigeant / Fondateur',
-        contractType: 'CDI',
-        grossSalaryMga: 1_800_000,
-        dependents: 0,
-        cnapsNumber: `CNAPS-MG-${Math.floor(10000 + Math.random() * 89999)}`,
-        ostieNumber: `OSTIE-${Math.floor(10000 + Math.random() * 89999)}`,
-        hireDate: today,
-        status: 'active',
-      },
-    ],
+    members: [ownerMember],
+    employees: [],
     leaves: [],
     invoices: [],
     leads: [],
     inventory: [],
-    tasks: [
-      {
-        id: `tsk-${Date.now()}`,
-        projectName: 'Démarrage MisainaHUB',
-        title: `Initialiser les modules (${selectedModules.join(', ')})`,
-        assignee: input.ownerName.trim(),
-        priority: 'Haute',
-        columnStatus: 'in_progress',
-        sprintLabel: 'Onboarding',
-        dueDate: today,
-      },
-    ],
+    tasks: [],
+    mealIndicators: [],
+    mealLogs: [],
     contracts: [],
     auditLogs: [
       {
@@ -900,18 +756,28 @@ export function createOrganizationWorkspace(input: {
         actorName: input.ownerName.trim(),
         actorRole: 'Propriétaire / Administrateur',
         serviceName: 'auth-service',
-        action: 'Nouvel espace entreprise isolé créé',
+        action: 'Nouvel espace privé créé',
         resourceRef: `${input.companyName.trim()} (${input.structureType}) · ${selectedModules.length} modules`,
         createdAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
       },
     ],
+    documents: [],
+    trainings: [],
+    distributions: [],
     bigData: {} as BigDataReport,
   };
 
   newOrg.bigData = computeBigDataReport(newOrg);
+  const token = crypto.randomBytes(32).toString('hex');
   nextStore.organizations.unshift(newOrg);
+  nextStore.sessions.unshift({
+    token,
+    organizationId: newOrg.id,
+    memberId: ownerMember.id,
+    createdAt: new Date().toISOString(),
+  });
   persistStore(nextStore);
-  return newOrg;
+  return { organization: newOrg, member: ownerMember, token };
 }
 
 export function appendAuditLog(

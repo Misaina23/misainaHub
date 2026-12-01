@@ -151,6 +151,46 @@ services:
     networks:
       - misainahub-mesh
 
+  docs-signature-service:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.service
+      args:
+        ENTRY_FILE: backend/services/docs-signature-service/index.ts
+    container_name: misainahub-docs-signature-service
+    environment:
+      PORT: 4007
+      STANDALONE_SERVICE: "true"
+      PGHOST: postgres
+      PGDATABASE: ${PGDATABASE:-misainahub_erp}
+      PGUSER: ${PGUSER:-misainahub_app}
+      PGPASSWORD: ${PGPASSWORD:-misainahub_secret_2026}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - misainahub-mesh
+
+  entraide-service:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.service
+      args:
+        ENTRY_FILE: backend/services/entraide-service/index.ts
+    container_name: misainahub-entraide-service
+    environment:
+      PORT: 4008
+      STANDALONE_SERVICE: "true"
+      PGHOST: postgres
+      PGDATABASE: ${PGDATABASE:-misainahub_erp}
+      PGUSER: ${PGUSER:-misainahub_app}
+      PGPASSWORD: ${PGPASSWORD:-misainahub_secret_2026}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - misainahub-mesh
+
   api-gateway:
     build:
       context: .
@@ -174,6 +214,8 @@ services:
       - inventory-service
       - finance-projects-service
       - bigdata-analytics-service
+      - docs-signature-service
+      - entraide-service
     networks:
       - misainahub-mesh
 

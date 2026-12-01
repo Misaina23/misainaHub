@@ -29,7 +29,7 @@ export const SELECTABLE_ERP_MODULES: SelectableErpModule[] = [
   {
     key: 'projects',
     label: 'Projets & Kanban',
-    description: 'Tableaux Kanban, sprints, tâches et suivi d’avancement.',
+    description: 'Cadre MEAL (indicateurs, baseline, cibles, redevabilité) et suivi Kanban d’activités.',
     microservice: 'finance-projects-service',
   },
   {
@@ -44,6 +44,18 @@ export const SELECTABLE_ERP_MODULES: SelectableErpModule[] = [
     description: 'Pipelines CDC temps réel, prévisions 90j et détection d’anomalies.',
     microservice: 'bigdata-analytics-service',
   },
+  {
+    key: 'documents',
+    label: 'Documents, Signature & Tampon',
+    description: 'Échange de dossiers (clients & secteur public), signature auto par prénom et cachet.',
+    microservice: 'docs-signature-service',
+  },
+  {
+    key: 'entraide',
+    label: 'Entraide (Formations & Dons)',
+    description: 'Formations gratuites ou payantes liées à la finance et suivi des distributions.',
+    microservice: 'entraide-service',
+  },
 ];
 
 export type StructureType =
@@ -55,10 +67,10 @@ export type StructureType =
   | 'Association';
 
 export const DEFAULT_MODULES_FOR_STRUCTURE: Record<StructureType, ErpModuleKey[]> = {
-  PME: ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata'],
-  'Grande entreprise': ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata'],
-  Startup: ['hr', 'sales', 'projects', 'finance', 'bigdata'],
-  ONG: ['hr', 'projects', 'finance', 'bigdata'],
-  Association: ['hr', 'projects', 'finance'],
-  Indépendant: ['sales', 'projects', 'finance'],
+  PME: ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata', 'documents'],
+  'Grande entreprise': ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata', 'documents'],
+  Startup: ['hr', 'sales', 'projects', 'finance', 'bigdata', 'documents'],
+  ONG: ['hr', 'projects', 'finance', 'bigdata', 'documents', 'entraide'],
+  Association: ['hr', 'projects', 'finance', 'documents', 'entraide'],
+  Indépendant: ['sales', 'projects', 'finance', 'documents'],
 };

@@ -21,10 +21,11 @@ import {
   PRICING_PLANS,
   TARGET_PROFILES,
 } from '../data/domains';
-import { calculateMadagascarPayrollClient, formatMga } from '../utils/madagascarTax';
+import { formatMga } from '../utils/madagascarTax';
 
 interface LandingPageProps {
   theme: 'light' | 'dark';
+  isAuthenticated: boolean;
   onToggleTheme: () => void;
   onEnterErp: (initialModule?: string) => void;
   onOpenOrgPortal: (mode: 'login' | 'register') => void;
@@ -36,26 +37,27 @@ type PreviewTab = 'dashboard' | 'payroll' | 'mobile_money' | 'docker';
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   theme,
+  isAuthenticated,
   onToggleTheme,
   onEnterErp,
   onOpenOrgPortal,
   onReplayIntro,
   onSelectPlan,
 }) => {
+  const handleWorkspaceAction = (section?: string) => {
+    if (isAuthenticated) {
+      onEnterErp(section);
+    } else {
+      onOpenOrgPortal('login');
+    }
+  };
   const [previewTab, setPreviewTab] = useState<PreviewTab>('dashboard');
-  const [simGross, setSimGross] = useState<number>(1_850_000);
-  const [simDeps, setSimDeps] = useState<number>(2);
   const [domainSearch, setDomainSearch] = useState<string>('');
   const [selectedDomainId, setSelectedDomainId] = useState<string>(BUSINESS_DOMAINS[0].id);
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [teamImgFailed, setTeamImgFailed] = useState(false);
-
-  const simResult = useMemo(
-    () => calculateMadagascarPayrollClient(simGross, simDeps),
-    [simGross, simDeps]
-  );
 
   const filteredDomains = useMemo(() => {
     const q = domainSearch.trim().toLowerCase();
@@ -100,12 +102,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               12 Domaines
             </a>
             <a
-              href="#simulateur"
-              className="hover:text-[#24180f] dark:hover:text-[#f6f2e7] transition-colors whitespace-nowrap shrink-0"
-            >
-              Simulateur Paie
-            </a>
-            <a
               href="#architecture"
               className="hover:text-[#24180f] dark:hover:text-[#f6f2e7] transition-colors whitespace-nowrap shrink-0"
             >
@@ -123,10 +119,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="shrink-0">
             <button
               type="button"
-              onClick={() => onOpenOrgPortal('login')}
+              onClick={() => handleWorkspaceAction('dashboard')}
               className="inline-flex items-center gap-2 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-4 py-2 text-xs sm:text-sm font-semibold text-[#fefcf4] dark:text-[#1a0b05] hover:bg-[#a63509] dark:hover:bg-[#f48241] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Accéder à l’ERP
+              {isAuthenticated ? 'Ouvrir mon espace' : 'Connexion'}
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -144,7 +140,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <span aria-hidden="true">·</span>
                 <span>CNaPS, OSTIE, FMFP &amp; IRSA conformes</span>
                 <span aria-hidden="true">·</span>
-                <span>Développé par DevMisaina</span>
+                <span>Espaces privés isolés</span>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -189,10 +185,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <div className="flex flex-wrap items-center gap-3">
                     <button
                       type="button"
-                      onClick={() => onOpenOrgPortal('login')}
+                      onClick={() => handleWorkspaceAction('dashboard')}
                       className="inline-flex items-center gap-2 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-6 py-3 text-sm font-semibold text-[#fefcf4] dark:text-[#1a0b05] hover:bg-[#a63509] dark:hover:bg-[#f48241] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      Accéder à mon espace
+                      {isAuthenticated ? 'Accéder à mon espace' : 'Se connecter à mon espace'}
                       <ArrowRight className="w-4 h-4" />
                     </button>
                     <button
@@ -200,7 +196,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       onClick={() => onOpenOrgPortal('register')}
                       className="inline-flex items-center gap-2 rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-5 py-3 text-sm font-semibold text-[#24180f] dark:text-[#f6f2e7] hover:bg-[#f6f2e7] dark:hover:bg-[#2a221d] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      Créer un compte pour mon entreprise
+                      Créer un compte entreprise
                     </button>
                   </div>
 
@@ -214,18 +210,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
               </div>
 
-              {/* Right Interactive ERP Live Preview */}
+              {/* Right Architecture & Capabilities Preview (No public tenant data) */}
               <div className="lg:col-span-6 flex flex-col rounded-xl border border-[#e9e2d4] dark:border-white/12 bg-white dark:bg-[#1e1712] overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e9e2d4] dark:border-white/10 bg-[#fcf7e8] dark:bg-[#18120e] px-4 py-3">
                   <span className="font-mono text-xs font-medium text-[#706052] dark:text-[#ada393]">
-                    MadaTech Distribution SARL · Aperçu interactif
+                    Architecture MisainaHUB · Espace privé
                   </span>
                   <div className="flex items-center gap-1 rounded-lg bg-[#f6f2e7] dark:bg-[#2a221d] p-1">
                     {(
                       [
-                        { id: 'dashboard', label: 'Pilotage' },
-                        { id: 'payroll', label: 'Paie IRSA' },
-                        { id: 'mobile_money', label: 'Mobile Money' },
+                        { id: 'dashboard', label: 'Modulaire' },
+                        { id: 'payroll', label: 'Barème Paie' },
+                        { id: 'mobile_money', label: 'Paiements' },
                         { id: 'docker', label: 'Docker' },
                       ] as const
                     ).map((t) => (
@@ -250,18 +246,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <div className="space-y-4">
                       <div className="grid grid-cols-3 gap-3">
                         <div className="rounded-lg bg-[#fffcf1] dark:bg-[#140e0a] border border-[#e9e2d4] dark:border-white/10 p-3">
-                          <div className="text-xs text-[#706052] dark:text-[#ada393]">Effectif actif</div>
-                          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">248</div>
+                          <div className="text-xs text-[#706052] dark:text-[#ada393]">Modules au choix</div>
+                          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">8 pôles</div>
                         </div>
                         <div className="rounded-lg bg-[#fffcf1] dark:bg-[#140e0a] border border-[#e9e2d4] dark:border-white/10 p-3">
-                          <div className="text-xs text-[#706052] dark:text-[#ada393]">Ventes / mois</div>
+                          <div className="text-xs text-[#706052] dark:text-[#ada393]">Isolation</div>
                           <div className="mt-1 font-mono text-xl font-semibold text-[#124c2a] dark:text-[#4da46b] tabular-nums">
-                            +18,4 %
+                            100 %
                           </div>
                         </div>
                         <div className="rounded-lg bg-[#fffcf1] dark:bg-[#140e0a] border border-[#e9e2d4] dark:border-white/10 p-3">
-                          <div className="text-xs text-[#706052] dark:text-[#ada393]">Trésorerie</div>
-                          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">14,8 M Ar</div>
+                          <div className="text-xs text-[#706052] dark:text-[#ada393]">Contrôle RBAC</div>
+                          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">5 actions</div>
                         </div>
                       </div>
 
@@ -282,14 +278,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent flex items-end p-4">
                           <div className="text-white text-xs sm:text-sm flex flex-wrap items-center justify-between w-full gap-2">
                             <span className="font-medium">
-                              Antananarivo · Tamatave · Antsirabe synchronisés
+                              Données strictement privées et accessibles après connexion
                             </span>
                             <button
                               type="button"
-                              onClick={() => onEnterErp('dashboard')}
+                              onClick={() => handleWorkspaceAction('dashboard')}
                               className="underline underline-offset-4 font-semibold hover:text-[#ef6c22] cursor-pointer"
                             >
-                              Ouvrir le cockpit
+                              {isAuthenticated ? 'Ouvrir le cockpit' : 'Se connecter'}
                             </button>
                           </div>
                         </div>
@@ -300,84 +296,84 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   {previewTab === 'payroll' && (
                     <div className="space-y-3 text-sm">
                       <div className="flex items-center justify-between border-b border-[#e9e2d4] dark:border-white/10 pb-2">
-                        <span className="font-semibold">Bulletin type — Responsable Commercial</span>
+                        <span className="font-semibold">Règles légales intégrées — Madagascar</span>
                         <span className="font-mono text-xs text-[#706052] dark:text-[#ada393]">
-                          Décembre 2026
+                          Code du Travail &amp; CGI
                         </span>
                       </div>
                       <div className="space-y-2 font-mono text-xs">
                         <div className="flex justify-between">
-                          <span>Salaire Brut</span>
-                          <span className="tabular-nums font-semibold">1 850 000 Ar</span>
+                          <span>CNaPS (Salarié / Employeur)</span>
+                          <span className="tabular-nums font-semibold">1 % / 13 %</span>
                         </div>
                         <div className="flex justify-between text-[#706052] dark:text-[#ada393]">
-                          <span>CNaPS Salarié (1%)</span>
-                          <span className="tabular-nums">- 18 500 Ar</span>
+                          <span>OSTIE Santé (Salarié / Employeur)</span>
+                          <span className="tabular-nums">1 % / 5 %</span>
                         </div>
                         <div className="flex justify-between text-[#706052] dark:text-[#ada393]">
-                          <span>OSTIE Salarié (1%)</span>
-                          <span className="tabular-nums">- 18 500 Ar</span>
+                          <span>FMFP Formation Professionnelle</span>
+                          <span className="tabular-nums">1 % Employeur</span>
                         </div>
                         <div className="flex justify-between text-[#706052] dark:text-[#ada393]">
-                          <span>IRSA (3 personnes à charge)</span>
-                          <span className="tabular-nums">- 256 600 Ar</span>
+                          <span>IRSA Progressif &amp; Charge fam.</span>
+                          <span className="tabular-nums">0 % à 20 % (-2 000 Ar/pers)</span>
                         </div>
                         <div className="flex justify-between pt-2 border-t border-[#e9e2d4] dark:border-white/10 text-sm font-bold text-[#124c2a] dark:text-[#4da46b]">
-                          <span>Net à payer</span>
-                          <span className="tabular-nums">1 556 400 Ar</span>
+                          <span>Devise native</span>
+                          <span className="tabular-nums">Ariary (MGA)</span>
                         </div>
                       </div>
                       <button
                         type="button"
-                        onClick={() => onEnterErp('hr')}
-                        className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 py-2 text-xs font-semibold hover:bg-[#f6f2e7] dark:hover:bg-[#2a221d] transition-colors cursor-pointer"
+                        onClick={() => handleWorkspaceAction('hr')}
+                        className="block text-center w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 py-2 text-xs font-semibold hover:bg-[#f6f2e7] dark:hover:bg-[#2a221d] transition-colors cursor-pointer"
                       >
-                        Gérer la paie dans l’ERP →
+                        Ouvrir le module Paie →
                       </button>
                     </div>
                   )}
 
                   {previewTab === 'mobile_money' && (
                     <div className="space-y-3 text-xs">
-                      <div className="font-semibold text-sm">Derniers encaissements rapprochés</div>
+                      <div className="font-semibold text-sm">Canaux de règlement pris en charge</div>
                       <div className="divide-y divide-[#e9e2d4] dark:divide-white/10">
                         <div className="py-2.5 flex items-center justify-between">
                           <div>
                             <div className="font-medium text-[#24180f] dark:text-[#f6f2e7]">
-                              Groupe Filatex Tana
+                              MVola · Orange Money · Airtel Money
                             </div>
                             <div className="text-[#706052] dark:text-[#ada393]">
-                              MVola · Réf MV-9823410
+                              Rapprochement automatique des références de transaction
                             </div>
                           </div>
-                          <span className="font-mono font-semibold text-[#124c2a] dark:text-[#4da46b] tabular-nums">
-                            + 5 400 000 Ar
+                          <span className="font-mono font-semibold text-[#124c2a] dark:text-[#4da46b]">
+                            Actif
                           </span>
                         </div>
                         <div className="py-2.5 flex items-center justify-between">
                           <div>
                             <div className="font-medium text-[#24180f] dark:text-[#f6f2e7]">
-                              Boulangerie Tsara Ivandry
+                              Virements bancaires &amp; Espèces
                             </div>
                             <div className="text-[#706052] dark:text-[#ada393]">
-                              Orange Money · Réf OM-4419082
+                              Journal comptable PCG 2005 et TVA 20 %
                             </div>
                           </div>
-                          <span className="font-mono font-semibold text-[#124c2a] dark:text-[#4da46b] tabular-nums">
-                            + 1 500 000 Ar
+                          <span className="font-mono font-semibold text-[#124c2a] dark:text-[#4da46b]">
+                            Actif
                           </span>
                         </div>
                         <div className="py-2.5 flex items-center justify-between">
                           <div>
                             <div className="font-medium text-[#24180f] dark:text-[#f6f2e7]">
-                              Coopérative Vakinankaratra
+                              Signature électronique &amp; Tampon en ligne
                             </div>
                             <div className="text-[#706052] dark:text-[#ada393]">
-                              Airtel Money · En relance
+                              Dossiers Clients &amp; Établissements publics avec empreinte
                             </div>
                           </div>
-                          <span className="font-mono font-semibold text-[#c2400c] dark:text-[#ef6c22] tabular-nums">
-                            1 068 000 Ar
+                          <span className="font-mono font-semibold text-[#c2400c] dark:text-[#ef6c22]">
+                            Inclus
                           </span>
                         </div>
                       </div>
@@ -397,6 +393,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           ['hr-payroll-service', '4002'],
                           ['sales-crm-service', '4003'],
                           ['inventory-service', '4004'],
+                          ['bigdata-analytics', '4006'],
+                          ['docs & entraide', '4007-4008'],
                         ].map(([name, port]) => (
                           <div
                             key={name}
@@ -480,180 +478,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               ))}
               <div className="rounded-xl border border-[#c2400c]/30 dark:border-[#ef6c22]/40 bg-[#ffecde]/40 dark:bg-[#422518]/40 p-6 flex flex-col justify-between gap-4">
                 <div className="space-y-2">
-                  <h3 className="font-display text-lg font-bold">Prêt à tester en conditions réelles ?</h3>
+                  <h3 className="font-display text-lg font-bold">Prêt à démarrer votre espace privé ?</h3>
                   <p className="text-sm text-[#706052] dark:text-[#ada393] leading-relaxed">
-                    Accédez immédiatement au bac à sable MisainaHUB pré-rempli avec des données
-                    malgaches en Ariary et testez chaque module.
+                    Créez votre compte administrateur et choisissez les modules adaptés à votre structure
+                    (entreprise, association ou établissement).
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => onEnterErp('dashboard')}
+                  onClick={() => (isAuthenticated ? onEnterErp('dashboard') : onOpenOrgPortal('register'))}
                   className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-4 py-2.5 text-sm font-semibold text-[#fefcf4] dark:text-[#1a0b05] hover:bg-[#a63509] transition-colors cursor-pointer"
                 >
-                  Lancer l’espace ERP
+                  {isAuthenticated ? 'Ouvrir mon espace' : 'Créer mon espace privé'}
                   <ArrowRight className="w-4 h-4" />
                 </button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Live Madagascar Payroll Simulator */}
-        <section id="simulateur" className="py-16 border-b border-[#e9e2d4] dark:border-white/10 bg-[#fcf7e8]/60 dark:bg-[#18120e]/60">
-          <div className="mx-auto max-w-6xl px-4 sm:px-6">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-              <div className="lg:col-span-5 space-y-5">
-                <p className="text-sm font-semibold text-[#124c2a] dark:text-[#4da46b]">
-                  Conçu pour Madagascar
-                </p>
-                <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight [text-wrap:balance]">
-                  Calculez CNaPS, OSTIE, FMFP et IRSA en temps réel.
-                </h2>
-                <p className="text-sm sm:text-base text-[#706052] dark:text-[#ada393] leading-relaxed">
-                  Les règles fiscales et sociales malgaches sont intégrées au cœur du microservice de paie :
-                  plafond CNaPS, cotisations santé OSTIE, formation professionnelle FMFP et tranches
-                  progressives IRSA.
-                </p>
-
-                <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4">
-                  <div>
-                    <div className="flex justify-between text-sm font-medium mb-2">
-                      <label htmlFor="sim-gross">Salaire brut mensuel (MGA)</label>
-                      <span className="font-mono font-bold text-[#c2400c] dark:text-[#ef6c22] tabular-nums">
-                        {formatMga(simGross)}
-                      </span>
-                    </div>
-                    <input
-                      id="sim-gross"
-                      type="range"
-                      min={300000}
-                      max={6000000}
-                      step={50000}
-                      value={simGross}
-                      onChange={(e) => setSimGross(Number(e.target.value))}
-                      className="w-full accent-[#c2400c]"
-                    />
-                    <div className="mt-2 flex gap-2">
-                      {[450_000, 1_200_000, 2_500_000, 4_000_000].map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setSimGross(preset)}
-                          className="rounded-md border border-[#e9e2d4] dark:border-white/15 px-2.5 py-1 text-xs font-mono hover:border-[#c2400c] transition-colors cursor-pointer"
-                        >
-                          {(preset / 1000).toLocaleString('fr-FR')}k
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-sm font-medium mb-2">
-                      <label htmlFor="sim-deps">Personnes à charge (2 000 Ar / pers.)</label>
-                      <span className="font-mono font-semibold tabular-nums">{simDeps}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {[0, 1, 2, 3, 4, 5].map((count) => (
-                        <button
-                          key={count}
-                          type="button"
-                          onClick={() => setSimDeps(count)}
-                          className={`px-3 py-1.5 rounded-md text-xs font-mono font-semibold border transition-colors cursor-pointer ${
-                            simDeps === count
-                              ? 'bg-[#24180f] text-[#fffcf1] dark:bg-[#f6f2e7] dark:text-[#140e0a] border-transparent'
-                              : 'border-[#e9e2d4] dark:border-white/15 hover:border-[#c2400c]'
-                          }`}
-                        >
-                          {count}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="lg:col-span-7 rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-6 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#e9e2d4] dark:border-white/10 pb-4">
-                  <div>
-                    <div className="text-xs text-[#706052] dark:text-[#ada393]">Salaire net à payer</div>
-                    <div className="font-mono text-2xl sm:text-3xl font-bold text-[#124c2a] dark:text-[#4da46b] tabular-nums">
-                      {formatMga(simResult.netPayableMga)}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-xs text-[#706052] dark:text-[#ada393]">Coût total employeur</div>
-                    <div className="font-mono text-lg font-semibold tabular-nums">
-                      {formatMga(simResult.totalEmployerCostMga)}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-mono">
-                  <div className="rounded-lg bg-[#fffcf1] dark:bg-[#140e0a] border border-[#e9e2d4] dark:border-white/10 p-4 space-y-2">
-                    <div className="font-sans font-semibold text-sm mb-2">Retenues salariales</div>
-                    <div className="flex justify-between">
-                      <span>CNaPS (1% plafonné)</span>
-                      <span className="tabular-nums">{formatMga(simResult.cnapsEmployeeMga)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>OSTIE Santé (1%)</span>
-                      <span className="tabular-nums">{formatMga(simResult.ostieEmployeeMga)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Base imposable IRSA</span>
-                      <span className="tabular-nums">{formatMga(simResult.taxableBaseMga)}</span>
-                    </div>
-                    <div className="flex justify-between font-semibold text-[#c2400c] dark:text-[#ef6c22]">
-                      <span>IRSA net retenu</span>
-                      <span className="tabular-nums">{formatMga(simResult.irsaNetMga)}</span>
-                    </div>
-                  </div>
-
-                  <div className="rounded-lg bg-[#fffcf1] dark:bg-[#140e0a] border border-[#e9e2d4] dark:border-white/10 p-4 space-y-2">
-                    <div className="font-sans font-semibold text-sm mb-2">Cotisations patronales</div>
-                    <div className="flex justify-between">
-                      <span>CNaPS Employeur (13%)</span>
-                      <span className="tabular-nums">{formatMga(simResult.cnapsEmployerMga)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>OSTIE Employeur (5%)</span>
-                      <span className="tabular-nums">{formatMga(simResult.ostieEmployerMga)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>FMFP Formation (1%)</span>
-                      <span className="tabular-nums">{formatMga(simResult.fmfpEmployerMga)}</span>
-                    </div>
-                    <div className="flex justify-between font-semibold">
-                      <span>Réduction charges fam.</span>
-                      <span className="tabular-nums">- {formatMga(simResult.dependentsReductionMga)}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* IRSA Progressive Brackets */}
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-left">
-                    <thead>
-                      <tr className="border-b border-[#e9e2d4] dark:border-white/10 text-[#706052] dark:text-[#ada393]">
-                        <th className="py-2 font-medium">Tranche IRSA</th>
-                        <th className="py-2 font-medium text-right">Taux</th>
-                        <th className="py-2 font-medium text-right">Fraction</th>
-                        <th className="py-2 font-medium text-right">Impôt</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10 font-mono">
-                      {simResult.brackets.map((b) => (
-                        <tr key={b.label}>
-                          <td className="py-1.5 font-sans">{b.label}</td>
-                          <td className="py-1.5 text-right tabular-nums">{b.ratePercent} %</td>
-                          <td className="py-1.5 text-right tabular-nums">{formatMga(b.taxableSliceMga)}</td>
-                          <td className="py-1.5 text-right tabular-nums font-medium">{formatMga(b.taxMga)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
               </div>
             </div>
           </div>
@@ -733,10 +571,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => onEnterErp('dashboard')}
+                onClick={() => handleWorkspaceAction('dashboard')}
                 className="inline-flex items-center gap-2 rounded-lg bg-[#24180f] dark:bg-[#f6f2e7] px-5 py-2.5 text-sm font-semibold text-[#fffcf1] dark:text-[#140e0a] hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Tester ce domaine dans l’ERP
+                {isAuthenticated ? 'Ouvrir dans mon espace' : 'Se connecter pour utiliser ce domaine'}
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -784,7 +622,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
               <div className="lg:col-span-6 space-y-4">
                 <p className="text-sm font-semibold text-[#c2400c] dark:text-[#ef6c22]">
-                  Ingénierie DevMisaina (DM)
+                  Infrastructure modulaire
                 </p>
                 <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight [text-wrap:balance]">
                   Architecture microservices robuste sous PostgreSQL 16 et Docker.
@@ -800,7 +638,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <div>
                       <div className="font-semibold">PostgreSQL 16 Multi-Schémas</div>
                       <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                        auth_svc, hr_svc, sales_svc, inventory_svc, finance_svc
+                        8 schémas métier isolés par microservice
                       </div>
                     </div>
                   </div>
@@ -809,7 +647,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <div>
                       <div className="font-semibold">Docker Compose Orchestré</div>
                       <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                        Nginx frontend + Gateway + 5 microservices + Redis
+                        Nginx frontend + Gateway + 8 microservices + Redis
                       </div>
                     </div>
                   </div>
@@ -839,14 +677,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   {!teamImgFailed ? (
                     <img
                       src="/src/assets/images/misainahub_team_collab_1796133450854.jpg"
-                      alt="Équipe d'ingénierie et de finance malgache travaillant sur MisainaHUB"
+                      alt="Équipe d'ingénierie et de finance travaillant sur MisainaHUB"
                       referrerPolicy="no-referrer"
                       onError={() => setTeamImgFailed(true)}
                       className="w-full h-full object-cover"
                     />
                   ) : (
                     <div className="w-full h-full bg-[#f6f2e7] dark:bg-[#2a221d] flex items-center justify-center text-sm text-[#706052]">
-                      Équipe DevMisaina &amp; Finance
+                      Collaboration &amp; Finance MisainaHUB
                     </div>
                   )}
                 </div>
@@ -936,8 +774,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        onSelectPlan(plan.id);
-                        onEnterErp('dashboard');
+                        if (isAuthenticated) {
+                          onSelectPlan(plan.id);
+                          onEnterErp('dashboard');
+                        } else {
+                          onOpenOrgPortal('register');
+                        }
                       }}
                       className={`w-full rounded-lg py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
                         plan.highlighted
@@ -990,14 +832,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
       </main>
 
-      {/* Quiet Footer with DevMisaina DM Animated Logo */}
+      {/* Quiet Footer with DM Animated Logo (icon only) */}
       <footer className="bg-[#fcf7e8] dark:bg-[#0f0a07] py-12">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-8">
           <div className="space-y-3">
             <MhubLogo size={30} />
             <p className="text-xs text-[#706052] dark:text-[#ada393] max-w-sm">
-              Plateforme ERP tout-en-un pour les entreprises de Madagascar : paie conforme, RH, ventes,
-              achats, comptabilité et microservices Docker.
+              Plateforme ERP tout-en-un pour les entreprises et associations de Madagascar : paie conforme, RH,
+              ventes, Big Data BI, signature de documents et entraide.
             </p>
           </div>
 
@@ -1013,17 +855,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </a>
             <button
               type="button"
-              onClick={() => onEnterErp('architecture')}
+              onClick={() => handleWorkspaceAction('architecture')}
               className="hover:text-[#24180f] dark:hover:text-[#f6f2e7] cursor-pointer"
             >
-              Microservices
+              Connexion
             </button>
           </div>
 
           <div className="flex flex-col items-start md:items-end gap-2">
-            <DevMisainaLogo size={32} />
+            <DevMisainaLogo size={34} />
             <div className="text-[11px] text-[#706052] dark:text-[#ada393]">
-              © 2026 MisainaHUB · Développé par DevMisaina
+              © 2026 MisainaHUB
             </div>
           </div>
         </div>

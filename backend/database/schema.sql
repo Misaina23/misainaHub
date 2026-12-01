@@ -1,6 +1,5 @@
 -- ============================================================================
 -- MisainaHUB ERP — PostgreSQL 16 Microservices Database Schema
--- Developed by DevMisaina (DM)
 -- Schemas isolated per bounded context (Microservices Database-per-Schema)
 -- ============================================================================
 
@@ -12,6 +11,8 @@ CREATE SCHEMA IF NOT EXISTS sales_svc;
 CREATE SCHEMA IF NOT EXISTS inventory_svc;
 CREATE SCHEMA IF NOT EXISTS finance_svc;
 CREATE SCHEMA IF NOT EXISTS bigdata_svc;
+CREATE SCHEMA IF NOT EXISTS docs_svc;
+CREATE SCHEMA IF NOT EXISTS entraide_svc;
 
 -- ----------------------------------------------------------------------------
 -- 1. AUTH & RBAC SERVICE (auth_svc)
@@ -23,7 +24,7 @@ CREATE TABLE auth_svc.organizations (
   nif VARCHAR(32) NOT NULL UNIQUE,
   stat VARCHAR(32) NOT NULL UNIQUE,
   plan_tier VARCHAR(24) NOT NULL DEFAULT 'premium' CHECK (plan_tier IN ('gratuit', 'pro', 'premium')),
-  enabled_modules TEXT[] NOT NULL DEFAULT ARRAY['hr','sales','inventory','projects','finance','bigdata','permissions','architecture'],
+  enabled_modules TEXT[] NOT NULL DEFAULT ARRAY['hr','sales','inventory','projects','finance','bigdata','documents','entraide'],
   currency CHAR(3) NOT NULL DEFAULT 'MGA',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -200,7 +201,44 @@ CREATE TABLE finance_svc.kanban_tasks (
   priority VARCHAR(16) NOT NULL CHECK (priority IN ('Basse', 'Normale', 'Haute', 'Critique')),
   column_status VARCHAR(24) NOT NULL CHECK (column_status IN ('todo', 'in_progress', 'review', 'done')),
   sprint_label VARCHAR(40) NOT NULL DEFAULT 'Sprint 14',
+  indicator_code VARCHAR(32),
+  logical_level VARCHAR(32),
   due_date DATE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE finance_svc.meal_indicators (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id UUID NOT NULL,
+  code VARCHAR(32) NOT NULL,
+  project_name VARCHAR(120) NOT NULL,
+  title VARCHAR(220) NOT NULL,
+  logical_level VARCHAR(32) NOT NULL CHECK (logical_level IN ('Impact', 'Effet (Outcome)', 'Produit (Output)', 'Activité')),
+  unit VARCHAR(48) NOT NULL,
+  baseline_value NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  baseline_date DATE NOT NULL,
+  target_value NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  actual_value NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  verification_source VARCHAR(200) NOT NULL,
+  frequency VARCHAR(24) NOT NULL CHECK (frequency IN ('Mensuelle', 'Trimestrielle', 'Semestrielle', 'Annuelle')),
+  responsible VARCHAR(120) NOT NULL,
+  last_measured_at DATE NOT NULL,
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE finance_svc.meal_learning_logs (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id UUID NOT NULL,
+  reference VARCHAR(48) NOT NULL,
+  project_name VARCHAR(120) NOT NULL,
+  log_type VARCHAR(40) NOT NULL CHECK (log_type IN ('Retour bénéficiaire', 'Leçon apprise', 'Évaluation terrain', 'Plainte / Correction')),
+  channel VARCHAR(80) NOT NULL,
+  summary TEXT NOT NULL,
+  corrective_action TEXT NOT NULL,
+  recorded_by VARCHAR(120) NOT NULL,
+  recorded_at DATE NOT NULL,
+  status VARCHAR(24) NOT NULL CHECK (status IN ('Ouvert', 'En traitement', 'Clôturé')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -239,3 +277,72 @@ CREATE TABLE bigdata_svc.predictive_snapshots (
   insights_json JSONB NOT NULL DEFAULT '[]'::jsonb,
   computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- ----------------------------------------------------------------------------
+-- 7. DOCUMENT EXCHANGE, ONLINE SIGNATURE & STAMP SERVICE (docs_svc)
+-- ----------------------------------------------------------------------------
+CREATE TABLE docs_svc.documents (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id UUID NOT NULL,
+  reference VARCHAR(48) NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  category VARCHAR(64) NOT NULL,
+  target_type VARCHAR(40) NOT NULL CHECK (target_type IN ('Client', 'Établissement public', 'Interne')),
+  counterparty VARCHAR(160) NOT NULL,
+  summary_content TEXT NOT NULL,
+  file_name VARCHAR(180) NOT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'En attente de visa',
+  signed_by_first_name VARCHAR(100),
+  signed_by_full_name VARCHAR(160),
+  signed_at TIMESTAMPTZ,
+  signature_svg_path TEXT,
+  stamp_applied BOOLEAN NOT NULL DEFAULT FALSE,
+  stamp_image_url TEXT,
+  verification_hash VARCHAR(64),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ----------------------------------------------------------------------------
+-- 8. ENTRAIDE SERVICE: PAID/FREE TRAININGS & DISTRIBUTIONS (entraide_svc)
+-- ----------------------------------------------------------------------------
+CREATE TABLE entraide_svc.trainings (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id UUID NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  category VARCHAR(80) NOT NULL,
+  trainer VARCHAR(140) NOT NULL,
+  session_date DATE NOT NULL,
+  location VARCHAR(140) NOT NULL,
+  capacity INTEGER NOT NULL DEFAULT 30,
+  is_paid BOOLEAN NOT NULL DEFAULT FALSE,
+  fee_mga BIGINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE entraide_svc.training_enrollments (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  training_id UUID NOT NULL REFERENCES entraide_svc.trainings(id) ON DELETE CASCADE,
+  participant_name VARCHAR(160) NOT NULL,
+  phone VARCHAR(40),
+  amount_paid_mga BIGINT NOT NULL DEFAULT 0,
+  payment_method VARCHAR(32) NOT NULL DEFAULT 'Gratuit',
+  linked_invoice_number VARCHAR(40),
+  enrolled_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE entraide_svc.distributions (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id UUID NOT NULL,
+  reference VARCHAR(48) NOT NULL,
+  item_name VARCHAR(180) NOT NULL,
+  category VARCHAR(80) NOT NULL,
+  beneficiary_group VARCHAR(160) NOT NULL,
+  region VARCHAR(100) NOT NULL,
+  quantity_distributed INTEGER NOT NULL CHECK (quantity_distributed > 0),
+  unit_label VARCHAR(40) NOT NULL DEFAULT 'unités',
+  unit_value_mga BIGINT NOT NULL DEFAULT 0,
+  distribution_date DATE NOT NULL,
+  status VARCHAR(24) NOT NULL CHECK (status IN ('Planifiée', 'En cours', 'Distribuée')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+

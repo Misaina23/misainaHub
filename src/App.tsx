@@ -3,11 +3,9 @@ import { MhubIntroOverlay } from '../frontend/src/components/BrandLogos';
 import { LandingPage } from '../frontend/src/components/LandingPage';
 import { CompanyAuthModal } from '../frontend/src/components/CompanyAuthModal';
 import { ErpWorkspace, type WorkspaceSection } from '../frontend/src/components/ErpWorkspace';
-import type {
-  ErpStatePayload,
-  HealthPayload,
-  OrganizationDirectoryItem,
-} from '../frontend/src/types/erp';
+import type { ErpModuleKey, ErpStatePayload, HealthPayload } from '../frontend/src/types/erp';
+
+const TOKEN_STORAGE_KEY = 'misainahub_session_token';
 
 export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
@@ -15,11 +13,18 @@ export default function App() {
   const [viewMode, setViewMode] = useState<'landing' | 'erp'>('landing');
   const [activeSection, setActiveSection] = useState<WorkspaceSection>('dashboard');
 
-  const [organizations, setOrganizations] = useState<OrganizationDirectoryItem[]>([]);
-  const [activeOrgId, setActiveOrgId] = useState<string>('org-madatech');
-  const [activeMemberId, setActiveMemberId] = useState<string>('mem-1');
+  const [authToken, setAuthToken] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(TOKEN_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [realMemberId, setRealMemberId] = useState<string>('');
+  const [activeMemberId, setActiveMemberId] = useState<string>('');
   const [portalOpen, setPortalOpen] = useState<boolean>(false);
   const [portalMode, setPortalMode] = useState<'login' | 'register'>('login');
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const [erpState, setErpState] = useState<ErpStatePayload | null>(null);
   const [healthState, setHealthState] = useState<HealthPayload | null>(null);
@@ -35,30 +40,47 @@ export default function App() {
     }
   }, [theme]);
 
-  const fetchErpData = useCallback(
-    async (orgOverride?: string) => {
-      const targetOrgId = orgOverride || activeOrgId;
+  const clearSessionState = useCallback(() => {
+    setAuthToken(null);
+    setRealMemberId('');
+    setActiveMemberId('');
+    setErpState(null);
+    setViewMode('landing');
+    try {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const fetchSessionAndState = useCallback(
+    async (tokenOverride?: string | null) => {
+      const token = tokenOverride !== undefined ? tokenOverride : authToken;
+      if (!token) {
+        setErpState(null);
+        return;
+      }
       setLoading(true);
       setError(null);
       try {
-        const [orgsRes, stateRes, healthRes] = await Promise.all([
-          fetch('/api/v1/organizations'),
-          fetch(`/api/v1/erp/state?orgId=${encodeURIComponent(targetOrgId)}`, {
-            headers: { 'x-organization-id': targetOrgId },
+        const [meRes, healthRes] = await Promise.all([
+          fetch('/api/v1/auth/me', {
+            headers: { Authorization: `Bearer ${token}` },
           }),
           fetch('/api/v1/health'),
         ]);
 
-        if (orgsRes.ok) {
-          const orgsJson = (await orgsRes.json()) as OrganizationDirectoryItem[];
-          setOrganizations(orgsJson);
+        if (meRes.status === 401) {
+          clearSessionState();
+          return;
         }
-
-        if (!stateRes.ok) {
-          throw new Error(`Erreur serveur (${stateRes.status})`);
+        if (!meRes.ok) {
+          throw new Error(`Erreur serveur (${meRes.status})`);
         }
-        const stateJson = (await stateRes.json()) as ErpStatePayload;
-        setErpState(stateJson);
+        const meJson = (await meRes.json()) as { memberId: string; state: ErpStatePayload };
+        setErpState(meJson.state);
+        setRealMemberId(meJson.memberId);
+        setActiveMemberId((prev) => prev || meJson.memberId);
 
         if (healthRes.ok) {
           const healthJson = (await healthRes.json()) as HealthPayload;
@@ -74,39 +96,65 @@ export default function App() {
         setLoading(false);
       }
     },
-    [activeOrgId]
+    [authToken, clearSessionState]
   );
 
   useEffect(() => {
-    void fetchErpData();
-  }, [fetchErpData]);
+    if (authToken) {
+      void fetchSessionAndState(authToken);
+    }
+  }, [authToken, fetchSessionAndState]);
 
   const handleApiMutate = useCallback(
     async (url: string, method: 'POST' | 'PATCH', body: Record<string, unknown>) => {
+      if (!authToken) {
+        setPortalMode('login');
+        setPortalOpen(true);
+        return;
+      }
       setError(null);
       try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        };
+        if (activeMemberId && activeMemberId !== realMemberId) {
+          headers['x-impersonate-member-id'] = activeMemberId;
+        }
         const res = await fetch(url, {
           method,
-          headers: {
-            'Content-Type': 'application/json',
-            'x-organization-id': activeOrgId,
-            'x-member-id': activeMemberId,
-          },
+          headers,
           body: JSON.stringify(body),
         });
+        if (res.status === 401) {
+          clearSessionState();
+          setPortalMode('login');
+          setPortalOpen(true);
+          return;
+        }
         if (!res.ok) {
           const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
           throw new Error(errPayload.error || `Erreur API (${res.status})`);
         }
-        await fetchErpData(activeOrgId);
+        const updatedState = (await res.json()) as ErpStatePayload;
+        if (updatedState && updatedState.id) {
+          setErpState(updatedState);
+        } else {
+          await fetchSessionAndState(authToken);
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Erreur lors de la mise à jour.');
       }
     },
-    [activeOrgId, activeMemberId, fetchErpData]
+    [authToken, activeMemberId, realMemberId, clearSessionState, fetchSessionAndState]
   );
 
   const handleEnterErp = (initialModule?: string) => {
+    if (!authToken) {
+      setPortalMode('login');
+      setPortalOpen(true);
+      return;
+    }
     if (
       initialModule === 'dashboard' ||
       initialModule === 'hr' ||
@@ -115,6 +163,8 @@ export default function App() {
       initialModule === 'projects' ||
       initialModule === 'finance' ||
       initialModule === 'bigdata' ||
+      initialModule === 'documents' ||
+      initialModule === 'entraide' ||
       initialModule === 'permissions' ||
       initialModule === 'architecture'
     ) {
@@ -126,13 +176,15 @@ export default function App() {
 
   useEffect(() => {
     if (!erpState?.enabledModules) return;
-    const moduleSectionMap: Partial<Record<WorkspaceSection, import('../frontend/src/types/erp').ErpModuleKey>> = {
+    const moduleSectionMap: Partial<Record<WorkspaceSection, ErpModuleKey>> = {
       hr: 'hr',
       sales: 'sales',
       inventory: 'inventory',
       projects: 'projects',
       finance: 'finance',
       bigdata: 'bigdata',
+      documents: 'documents',
+      entraide: 'entraide',
     };
     const requiredMod = moduleSectionMap[activeSection];
     if (requiredMod && !erpState.enabledModules.includes(requiredMod)) {
@@ -141,30 +193,63 @@ export default function App() {
   }, [erpState, activeSection]);
 
   const handleOpenOrgPortal = (mode: 'login' | 'register') => {
+    setAuthError(null);
     setPortalMode(mode);
     setPortalOpen(true);
   };
 
-  const handleSelectWorkspace = async (orgId: string, memberId?: string) => {
-    setActiveOrgId(orgId);
-    const chosenOrg = organizations.find((o) => o.id === orgId);
-    const nextMember = memberId || chosenOrg?.members[0]?.id || '';
-    setActiveMemberId(nextMember);
+  const applyAuthenticatedSession = (payload: {
+    token: string;
+    memberId: string;
+    state: ErpStatePayload;
+  }) => {
+    try {
+      localStorage.setItem(TOKEN_STORAGE_KEY, payload.token);
+    } catch {
+      // ignore storage errors
+    }
+    setAuthToken(payload.token);
+    setRealMemberId(payload.memberId);
+    setActiveMemberId(payload.memberId);
+    setErpState(payload.state);
+    setAuthError(null);
     setActiveSection('dashboard');
     setPortalOpen(false);
-    await fetchErpData(orgId);
-    handleEnterErp('dashboard');
+    setViewMode('erp');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleLogin = async (payload: { email: string; password: string }) => {
+    setAuthError(null);
+    const res = await fetch('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      setAuthError(err.error || 'Identifiants incorrects.');
+      return;
+    }
+    const data = (await res.json()) as {
+      token: string;
+      memberId: string;
+      state: ErpStatePayload;
+    };
+    applyAuthenticatedSession(data);
   };
 
   const handleCreateWorkspace = async (payload: {
     companyName: string;
     ownerName: string;
     ownerEmail: string;
+    ownerPassword: string;
     structureType: 'PME' | 'Grande entreprise' | 'Startup' | 'ONG' | 'Association' | 'Indépendant';
     city: string;
     nif?: string;
-    enabledModules: import('../frontend/src/types/erp').ErpModuleKey[];
+    enabledModules: ErpModuleKey[];
   }) => {
+    setAuthError(null);
     const res = await fetch('/api/v1/organizations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -172,20 +257,35 @@ export default function App() {
     });
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(err.error || 'Création impossible.');
+      setAuthError(err.error || 'Création impossible.');
       return;
     }
-    const created = (await res.json()) as ErpStatePayload;
-    setActiveOrgId(created.id);
-    setActiveMemberId(created.members[0]?.id || '');
-    setPortalOpen(false);
-    await fetchErpData(created.id);
-    handleEnterErp('dashboard');
+    const data = (await res.json()) as {
+      token: string;
+      memberId: string;
+      state: ErpStatePayload;
+    };
+    applyAuthenticatedSession(data);
+  };
+
+  const handleLogout = async () => {
+    const token = authToken;
+    clearSessionState();
+    if (token) {
+      await fetch('/api/v1/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => undefined);
+    }
   };
 
   const handleSelectPlan = (plan: 'gratuit' | 'pro' | 'premium') => {
     void handleApiMutate('/api/v1/organization/plan', 'PATCH', { plan });
   };
+
+  const handleClearAuthError = useCallback(() => setAuthError(null), []);
+
+  const isAuthenticated = Boolean(authToken && erpState);
 
   return (
     <>
@@ -194,15 +294,17 @@ export default function App() {
       <CompanyAuthModal
         open={portalOpen}
         initialMode={portalMode}
-        organizations={organizations}
+        authError={authError}
+        onClearError={handleClearAuthError}
         onClose={() => setPortalOpen(false)}
-        onSelectWorkspace={(orgId, memberId) => void handleSelectWorkspace(orgId, memberId)}
+        onLogin={handleLogin}
         onCreateWorkspace={handleCreateWorkspace}
       />
 
-      {viewMode === 'landing' ? (
+      {viewMode === 'landing' || !isAuthenticated ? (
         <LandingPage
           theme={theme}
+          isAuthenticated={isAuthenticated}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           onEnterErp={handleEnterErp}
           onOpenOrgPortal={handleOpenOrgPortal}
@@ -217,17 +319,17 @@ export default function App() {
             setViewMode('landing');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
+          onLogout={() => void handleLogout()}
           activeSection={activeSection}
           onChangeSection={setActiveSection}
           erpState={erpState}
-          organizations={organizations}
+          realMemberId={realMemberId}
           activeMemberId={activeMemberId}
           onChangeMemberId={setActiveMemberId}
-          onOpenOrgPortal={handleOpenOrgPortal}
           healthState={healthState}
           loading={loading}
           error={error}
-          onRefresh={() => fetchErpData(activeOrgId)}
+          onRefresh={() => fetchSessionAndState(authToken)}
           onApiMutate={handleApiMutate}
         />
       )}

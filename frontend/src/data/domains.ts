@@ -224,11 +224,11 @@ export const PRICING_PLANS = [
 export const FAQ_ITEMS = [
   {
     q: 'Qu’est-ce que MisainaHUB et pourquoi est-il adapté à Madagascar ?',
-    a: 'MisainaHUB est un progiciel de gestion intégré (ERP) conçu par DevMisaina qui réunit paie, RH, facturation en Ariary, comptabilité PCG 2005, achats, stocks, CRM et projets. Les taux CNaPS (1%/13%), OSTIE (1%/5%), FMFP (1%), le barème progressif IRSA et les paiements Mobile Money sont intégrés nativement.',
+    a: 'MisainaHUB est un progiciel de gestion intégré (ERP) modulaire qui réunit paie, RH, facturation en Ariary, comptabilité PCG 2005, achats, stocks, CRM, Big Data, signature de documents et entraide. Les taux CNaPS (1%/13%), OSTIE (1%/5%), FMFP (1%), le barème progressif IRSA et les paiements Mobile Money sont intégrés nativement.',
   },
   {
     q: 'Comment fonctionne l’architecture microservices avec PostgreSQL et Docker ?',
-    a: 'Le système sépare chaque domaine métier en microservice autonome (auth-service, hr-payroll-service, sales-crm-service, inventory-service, finance-projects-service, bigdata-analytics-service) relié à une base PostgreSQL 16 à schémas isolés, orchestré via docker-compose.yml derrière une passerelle API unique.',
+    a: 'Le système sépare chaque domaine métier en microservice autonome (auth-service, hr-payroll-service, sales-crm-service, inventory-service, finance-projects-service, bigdata-analytics-service, docs-signature-service, entraide-service) relié à une base PostgreSQL 16 à schémas isolés, orchestré via docker-compose.yml derrière une passerelle API unique.',
   },
   {
     q: 'Quels moyens de paiement sont acceptés pour l’abonnement et les factures clients ?',

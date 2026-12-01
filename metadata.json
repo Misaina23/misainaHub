@@ -1,6 +1,6 @@
 {
   "name": "MisainaHUB",
-  "description": "Plateforme ERP tout-en-un pour Madagascar par DevMisaina : paie conforme (CNaPS, OSTIE, IRSA), RH, facturation en Ariary, Mobile Money, achats, stocks, CRM, projets Kanban et architecture microservices Docker PostgreSQL.",
+  "description": "Plateforme ERP modulaire tout-en-un pour Madagascar : paie conforme (CNaPS, OSTIE, IRSA), RH, facturation en Ariary, Mobile Money, achats, stocks, CRM, projets Kanban, Big Data BI, signature en ligne et entraide.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

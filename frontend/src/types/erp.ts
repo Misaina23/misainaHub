@@ -4,7 +4,9 @@ export type ErpModuleKey =
   | 'inventory'
   | 'projects'
   | 'finance'
-  | 'bigdata';
+  | 'bigdata'
+  | 'documents'
+  | 'entraide';
 
 export type PermissionResource =
   | 'rh_paie'
@@ -15,6 +17,8 @@ export type PermissionResource =
   | 'projets_kanban'
   | 'finance_juridique'
   | 'bigdata_bi'
+  | 'documents_sign'
+  | 'entraide_social'
   | 'permissions_admin';
 
 export type PermissionAction = 'read' | 'create' | 'update' | 'delete' | 'approve';
@@ -192,7 +196,40 @@ export interface KanbanTask {
   priority: 'Basse' | 'Normale' | 'Haute' | 'Critique';
   columnStatus: 'todo' | 'in_progress' | 'review' | 'done';
   sprintLabel: string;
+  indicatorCode?: string;
+  logicalLevel?: string;
   dueDate: string;
+}
+
+export interface MealIndicator {
+  id: string;
+  code: string;
+  projectName: string;
+  title: string;
+  logicalLevel: 'Impact' | 'Effet (Outcome)' | 'Produit (Output)' | 'Activité';
+  unit: string;
+  baselineValue: number;
+  baselineDate: string;
+  targetValue: number;
+  actualValue: number;
+  verificationSource: string;
+  frequency: 'Mensuelle' | 'Trimestrielle' | 'Semestrielle' | 'Annuelle';
+  responsible: string;
+  lastMeasuredAt: string;
+  notes?: string;
+}
+
+export interface MealAccountabilityLog {
+  id: string;
+  reference: string;
+  projectName: string;
+  logType: 'Retour bénéficiaire' | 'Leçon apprise' | 'Évaluation terrain' | 'Plainte / Correction';
+  channel: string;
+  summary: string;
+  correctiveAction: string;
+  recordedBy: string;
+  recordedAt: string;
+  status: 'Ouvert' | 'En traitement' | 'Clôturé';
 }
 
 export interface LegalContract {
@@ -214,6 +251,63 @@ export interface AuditLog {
   createdAt: string;
 }
 
+export interface DocumentExchangeItem {
+  id: string;
+  reference: string;
+  title: string;
+  category: string;
+  targetType: 'Client' | 'Établissement public' | 'Interne';
+  counterparty: string;
+  summaryContent: string;
+  fileName: string;
+  status: 'En attente de visa' | 'Signé & Tamponné';
+  createdAt: string;
+  signedByFirstName?: string;
+  signedByFullName?: string;
+  signedAt?: string;
+  signatureSvgPath?: string;
+  stampApplied?: boolean;
+  stampImageUrl?: string;
+  verificationHash?: string;
+}
+
+export interface EntraideEnrollment {
+  id: string;
+  participantName: string;
+  phone: string;
+  enrolledAt: string;
+  amountPaidMga: number;
+  paymentMethod: 'Gratuit' | 'MVola' | 'Orange Money' | 'Airtel Money' | 'Virement' | 'Espèces';
+  linkedInvoiceNumber?: string;
+}
+
+export interface EntraideTraining {
+  id: string;
+  title: string;
+  category: string;
+  trainer: string;
+  sessionDate: string;
+  location: string;
+  capacity: number;
+  isPaid: boolean;
+  feeMga: number;
+  enrollments: EntraideEnrollment[];
+}
+
+export interface EntraideDistribution {
+  id: string;
+  reference: string;
+  itemName: string;
+  category: string;
+  beneficiaryGroup: string;
+  region: string;
+  quantityDistributed: number;
+  unitLabel: string;
+  unitValueMga: number;
+  distributionDate: string;
+  status: 'Planifiée' | 'En cours' | 'Distribuée';
+}
+
 export interface ErpStatePayload {
   id: string;
   slug: string;
@@ -227,6 +321,7 @@ export interface ErpStatePayload {
   ownerEmail: string;
   createdAt: string;
   enabledModules: ErpModuleKey[];
+  organizationStampUrl?: string;
   roles: OrgRoleDefinition[];
   members: OrgMember[];
   employees: Employee[];
@@ -235,8 +330,13 @@ export interface ErpStatePayload {
   leads: CrmLead[];
   inventory: InventoryItem[];
   tasks: KanbanTask[];
+  mealIndicators?: MealIndicator[];
+  mealLogs?: MealAccountabilityLog[];
   contracts: LegalContract[];
   auditLogs: AuditLog[];
+  documents: DocumentExchangeItem[];
+  trainings: EntraideTraining[];
+  distributions: EntraideDistribution[];
   bigData: BigDataReport;
   payrollByEmployee: EmployeePayrollEntry[];
 }
@@ -251,7 +351,7 @@ export interface MicroserviceHealth {
 
 export interface HealthPayload {
   gateway: string;
-  developer: string;
+  platform?: string;
   status: string;
   uptimeSeconds: number;
   databaseEngine: string;
