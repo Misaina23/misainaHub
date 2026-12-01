@@ -144,6 +144,7 @@ export const DevMisainaLogo: React.FC<DevMisainaLogoProps> = ({
 interface MhubIntroOverlayProps {
   visible: boolean;
   onComplete: () => void;
+  subtitle?: string;
 }
 
 /**
@@ -153,7 +154,11 @@ interface MhubIntroOverlayProps {
  * 3. Révélation lettre par lettre en 3D tilt + défloutage ("MisainaHUB")
  * 4. Barre de progression 2px + signature DevMisaina (DM) + bouton "Passer"
  */
-export const MhubIntroOverlay: React.FC<MhubIntroOverlayProps> = ({ visible, onComplete }) => {
+export const MhubIntroOverlay: React.FC<MhubIntroOverlayProps> = ({
+  visible,
+  onComplete,
+  subtitle = 'Mobile Employé · Sécurité · Terrain',
+}) => {
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
@@ -299,7 +304,7 @@ export const MhubIntroOverlay: React.FC<MhubIntroOverlayProps> = ({ visible, onC
 
         {/* Caption + DM Monogram */}
         <div className="mh-intro-caption flex items-center gap-2 font-mono text-xs text-[#706052] dark:text-[#ada393]">
-          <span>ERP Madagascar · Ariary (MGA)</span>
+          <span>{subtitle}</span>
           <DevMisainaLogo size={20} />
         </div>
 
