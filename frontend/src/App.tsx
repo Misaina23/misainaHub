@@ -136,9 +136,15 @@ export default function App() {
           const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
           throw new Error(errPayload.error || `Erreur API (${res.status})`);
         }
-        const updatedState = (await res.json()) as ErpStatePayload;
-        if (updatedState && updatedState.id) {
-          setErpState(updatedState);
+        const payload = (await res.json()) as
+          | ErpStatePayload
+          | { state?: ErpStatePayload; datasetId?: string; answer?: string };
+        const nextState =
+          payload && 'state' in payload && payload.state && payload.state.id
+            ? payload.state
+            : (payload as ErpStatePayload);
+        if (nextState && nextState.id) {
+          setErpState(nextState);
         } else {
           await fetchSessionAndState(authToken);
         }

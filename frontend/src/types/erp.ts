@@ -98,6 +98,92 @@ export interface BigDataReport {
   }>;
 }
 
+export interface BigDataColumnProfile {
+  originalHeader: string;
+  cleanKey: string;
+  cleanLabel: string;
+  semanticType:
+    | 'date'
+    | 'currency_amount'
+    | 'numeric_metric'
+    | 'category'
+    | 'entity_name'
+    | 'location'
+    | 'identifier'
+    | 'boolean'
+    | 'text';
+  cleaningRule: string;
+  nullCount: number;
+  uniqueCount: number;
+}
+
+export interface BigDataAgentStep {
+  stepNumber: number;
+  agentPhase:
+    | 'Ingestion'
+    | 'Profilage IA'
+    | 'Nettoyage & Normalisation'
+    | 'Calcul BI & Anomalies';
+  status: 'completed' | 'warning';
+  detail: string;
+}
+
+export interface BigDataKpiItem {
+  label: string;
+  valueFormatted: string;
+  rawValue: number;
+  columnKey: string;
+  subtitle: string;
+}
+
+export interface BigDataChartSpec {
+  id: string;
+  title: string;
+  chartType: 'bar' | 'line' | 'donut';
+  groupByColumn: string;
+  metricColumn: string;
+  aggregation: 'sum' | 'avg' | 'count';
+  insight: string;
+  series: Array<{ label: string; value: number; formattedValue: string }>;
+}
+
+export interface BigDataDataset {
+  id: string;
+  fileName: string;
+  sheetName: string;
+  availableSheets: string[];
+  domain: string;
+  uploadedAt: string;
+  uploadedBy: string;
+  executiveSummary: string;
+  agentSteps: BigDataAgentStep[];
+  qualityReport: {
+    totalRawRows: number;
+    cleanedRowsCount: number;
+    skippedEmptyOrTotalRows: number;
+    duplicatesRemoved: number;
+    cellsNormalized: number;
+    missingValuesHandled: number;
+    headerRowDetected: number;
+  };
+  anomalies: Array<{
+    severity: 'info' | 'warning' | 'critical';
+    title: string;
+    detail: string;
+  }>;
+  columns: BigDataColumnProfile[];
+  kpis: BigDataKpiItem[];
+  charts: BigDataChartSpec[];
+  cleanedRows: Array<Record<string, string | number | boolean | null>>;
+  qaHistory: Array<{
+    id: string;
+    question: string;
+    answer: string;
+    askedBy: string;
+    askedAt: string;
+  }>;
+}
+
 export interface PayrollBracket {
   label: string;
   ratePercent: number;
@@ -211,6 +297,8 @@ export interface HrContract {
   handoverToEmployeeId?: string;
   handoverToEmployeeName?: string;
   notes?: string;
+  linkedDocumentId?: string;
+  linkedDocumentRef?: string;
   updatedAt: string;
 }
 
@@ -234,6 +322,8 @@ export interface ServiceAsset {
   assignedAt?: string;
   returnedAt?: string;
   linkedInventorySku?: string;
+  linkedDocumentId?: string;
+  linkedDocumentRef?: string;
   notes?: string;
   history: Array<{ date: string; action: string; actor: string; note?: string }>;
 }
@@ -340,9 +430,70 @@ export interface InventoryItem {
   supplierName: string;
 }
 
+export interface MealProject {
+  id: string;
+  code: string;
+  title: string;
+  donorOrPartner: string;
+  zone: string;
+  managerName: string;
+  managerEmployeeId?: string;
+  startDate: string;
+  endDate: string;
+  budgetMga: number;
+  status: 'Planifié' | 'En cours' | 'Clôturé';
+  objective: string;
+  createdAt: string;
+}
+
+export interface MealActivity {
+  id: string;
+  code: string;
+  projectId: string;
+  projectName: string;
+  title: string;
+  description?: string;
+  logicalLevel: 'Activité' | 'Produit (Output)' | 'Effet (Outcome)';
+  indicatorId?: string;
+  indicatorCode?: string;
+  targetValue: number;
+  unitLabel: string;
+  responsible: string;
+  startDate?: string;
+  dueDate?: string;
+  status: 'Planifiée' | 'En cours' | 'Réalisée' | 'En retard';
+}
+
+export interface MealActivityReport {
+  id: string;
+  reference: string;
+  projectId: string;
+  projectName: string;
+  activityId?: string;
+  activityCode?: string;
+  activityTitle?: string;
+  indicatorId?: string;
+  indicatorCode?: string;
+  title: string;
+  reportDate: string;
+  periodLabel: string;
+  participantsReached: number;
+  unitsDelivered: number;
+  findingsSummary: string;
+  challenges?: string;
+  recommendations?: string;
+  submittedBy: string;
+  status: 'Soumis' | 'Validé MEAL' | 'Visé Direction';
+  linkedDocumentId?: string;
+  linkedDocumentRef?: string;
+}
+
 export interface KanbanTask {
   id: string;
+  projectId?: string;
   projectName: string;
+  activityId?: string;
+  activityCode?: string;
   title: string;
   assignee: string;
   priority: 'Basse' | 'Normale' | 'Haute' | 'Critique';
@@ -356,6 +507,7 @@ export interface KanbanTask {
 export interface MealIndicator {
   id: string;
   code: string;
+  projectId?: string;
   projectName: string;
   title: string;
   logicalLevel: 'Impact' | 'Effet (Outcome)' | 'Produit (Output)' | 'Activité';
@@ -374,7 +526,10 @@ export interface MealIndicator {
 export interface MealAccountabilityLog {
   id: string;
   reference: string;
+  projectId?: string;
   projectName: string;
+  activityId?: string;
+  activityCode?: string;
   logType: 'Retour bénéficiaire' | 'Leçon apprise' | 'Évaluation terrain' | 'Plainte / Correction';
   channel: string;
   summary: string;
@@ -478,12 +633,22 @@ export interface DocumentExchangeItem {
   reference: string;
   title: string;
   category: string;
-  targetType: 'Client' | 'Établissement public' | 'Interne';
+  targetType: 'Client' | 'Établissement public' | 'Employé / Personnel RH' | 'Interne';
   counterparty: string;
   summaryContent: string;
   fileName: string;
-  status: 'En attente de visa' | 'Signé & Tamponné';
+  status:
+    | 'En attente de visa'
+    | 'Visé Organisation (Attente Employé)'
+    | 'Signé par Employé (Attente Visa)'
+    | 'Signé & Tamponné';
   createdAt: string;
+  employeeId?: string;
+  employeeMatricule?: string;
+  employeeName?: string;
+  hrContractId?: string;
+  serviceAssetId?: string;
+  requiresEmployeeSignature?: boolean;
   signedByFirstName?: string;
   signedByFullName?: string;
   signedAt?: string;
@@ -491,6 +656,11 @@ export interface DocumentExchangeItem {
   stampApplied?: boolean;
   stampImageUrl?: string;
   verificationHash?: string;
+  employeeSignedByFirstName?: string;
+  employeeSignedByFullName?: string;
+  employeeSignedAt?: string;
+  employeeSignatureSvgPath?: string;
+  employeeVerificationHash?: string;
 }
 
 export type EntraideDistributionType =
@@ -531,7 +701,10 @@ export interface EntraideTraining {
   capacity: number;
   isPaid: boolean;
   feeMga: number;
+  projectId?: string;
   projectName?: string;
+  activityId?: string;
+  activityCode?: string;
   mealIndicatorId?: string;
   mealIndicatorCode?: string;
   autoSyncMeal?: boolean;
@@ -554,7 +727,10 @@ export interface EntraideDistribution {
   responsibleEmployeeId?: string;
   responsibleName?: string;
   responsibleMatricule?: string;
+  projectId?: string;
   projectName?: string;
+  activityId?: string;
+  activityCode?: string;
   mealIndicatorId?: string;
   mealIndicatorCode?: string;
   autoSyncMeal?: boolean;
@@ -602,6 +778,9 @@ export interface ErpStatePayload {
   inventory: InventoryItem[];
   stockMovements?: StockMovement[];
   tasks: KanbanTask[];
+  mealProjects?: MealProject[];
+  mealActivities?: MealActivity[];
+  mealActivityReports?: MealActivityReport[];
   mealIndicators?: MealIndicator[];
   mealLogs?: MealAccountabilityLog[];
   fundingSources?: FundingSource[];
@@ -611,6 +790,7 @@ export interface ErpStatePayload {
   documents: DocumentExchangeItem[];
   trainings: EntraideTraining[];
   distributions: EntraideDistribution[];
+  bigDataDatasets?: BigDataDataset[];
   bigData: BigDataReport;
   payrollByEmployee: EmployeePayrollEntry[];
 }

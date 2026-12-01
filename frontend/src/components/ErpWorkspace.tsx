@@ -27,11 +27,11 @@ import {
   Server,
   ShieldCheck,
   Sun,
-  TrendingUp,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
+import { BigDataAiModule } from './BigDataAiModule';
 import { DevMisainaLogo, MhubLogo } from './BrandLogos';
 import { DocumentsSignatureModule } from './DocumentsSignatureModule';
 import { EntraideModule } from './EntraideModule';
@@ -721,14 +721,20 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                       </div>
                     )}
 
-                    {hasModule('bigdata') && erpState.bigData && (
+                    {hasModule('bigdata') && (
                       <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5">
-                        <div className="text-xs text-[#706052] dark:text-[#ada393]">Big Data (Flux 24h)</div>
+                        <div className="text-xs text-[#706052] dark:text-[#ada393]">
+                          Agent IA Big Data &amp; BI
+                        </div>
                         <div className="mt-2 font-mono text-2xl font-bold text-[#c2400c] dark:text-[#ef6c22] tabular-nums">
-                          {erpState.bigData.eventsProcessed24h.toLocaleString('fr-FR')} évts
+                          {(erpState.bigDataDatasets || []).length} dataset(s) IA
                         </div>
                         <div className="mt-1 text-xs text-[#706052] dark:text-[#ada393]">
-                          Prév. 90j : {formatCompactMga(erpState.bigData.projectedCashflow90dMga)}
+                          {(erpState.bigDataDatasets || []).length > 0
+                            ? `${(erpState.bigDataDatasets || [])
+                                .reduce((acc, d) => acc + d.cleanedRows.length, 0)
+                                .toLocaleString('fr-FR')} lignes nettoyées`
+                            : 'Import Excel/CSV autonome prêt'}
                         </div>
                       </div>
                     )}
@@ -985,11 +991,13 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     erpState={erpState}
                     activeRoleName={activeRole?.name || 'Membre'}
                     hasInventoryModule={hasModule('inventory')}
+                    hasDocumentsModule={hasModule('documents')}
                     canCreate={can('rh_paie', 'create')}
                     canUpdate={can('rh_paie', 'update')}
                     busyAction={busyAction}
                     onRunAction={runAction}
                     onSelectPayslip={(entry) => setSelectedPayslip(entry)}
+                    onNavigateSection={(section) => onChangeSection(section)}
                   />
                 ))}
 
@@ -1254,6 +1262,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     hasFinanceModule={hasModule('finance')}
                     hasSalesModule={hasModule('sales')}
                     hasEntraideModule={hasModule('entraide')}
+                    hasDocumentsModule={hasModule('documents')}
                     canCreate={can('projets_kanban', 'create')}
                     canUpdate={can('projets_kanban', 'update')}
                     canUpdateFinance={can('finance_juridique', 'update')}
@@ -1283,214 +1292,19 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                   />
                 ))}
 
-              {/* 6B. BIG DATA & PREDICTIVE ANALYTICS */}
+              {/* 6B. BIG DATA & AGENT IA AUTONOME */}
               {activeSection === 'bigdata' &&
                 (!hasModule('bigdata') ? (
                   renderModuleDisabled('Big Data & Prévisions BI')
                 ) : !can('bigdata_bi', 'read') ? (
                   renderPermissionRestricted('Big Data & Prévisions BI')
                 ) : (
-                  <div className="space-y-6">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                      <div>
-                        <h2 className="font-display text-xl font-bold">
-                          Big Data, Pipelines CDC &amp; Prévisions BI
-                        </h2>
-                        <p className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-                          Agrégation multi-schémas PostgreSQL (<code>bigdata_svc</code>), détection d’anomalies et prévisions à 90 jours pour {erpState.name}.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={busyAction === 'bigdata-agg'}
-                        onClick={() =>
-                          void runAction('bigdata-agg', '/api/v1/bigdata/aggregate', 'POST', {})
-                        }
-                        className="inline-flex items-center gap-2 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-4 py-2 text-xs font-semibold text-[#fefcf4] dark:text-[#1a0b05] cursor-pointer disabled:opacity-60 whitespace-nowrap"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${busyAction === 'bigdata-agg' ? 'animate-spin' : ''}`}
-                        />
-                        Lancer agrégation Big Data
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                      <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5">
-                        <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                          Événements traités (24h)
-                        </div>
-                        <div className="mt-2 font-mono text-2xl font-bold tabular-nums">
-                          {erpState.bigData.eventsProcessed24h.toLocaleString('fr-FR')}
-                        </div>
-                        <div className="mt-1 text-xs text-[#706052] dark:text-[#ada393]">
-                          Dernier job : {erpState.bigData.lastAggregatedAt}
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5">
-                        <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                          Volume Lakehouse
-                        </div>
-                        <div className="mt-2 font-mono text-2xl font-bold tabular-nums">
-                          {erpState.bigData.dataVolumeMb.toFixed(1)} Mo
-                        </div>
-                        <div className="mt-1 text-xs text-[#706052] dark:text-[#ada393]">
-                          {erpState.bigData.pipelines.length} flux CDC actifs
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5">
-                        <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                          Prévision Trésorerie (90j)
-                        </div>
-                        <div className="mt-2 font-mono text-2xl font-bold text-[#124c2a] dark:text-[#4da46b] tabular-nums">
-                          {formatCompactMga(erpState.bigData.projectedCashflow90dMga)}
-                        </div>
-                        <div className="mt-1 text-xs text-[#124c2a] dark:text-[#4da46b] inline-flex items-center gap-1">
-                          <TrendingUp className="w-3.5 h-3.5" /> Projection encaissements
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5">
-                        <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                          Prévision Paie &amp; Charges (90j)
-                        </div>
-                        <div className="mt-2 font-mono text-2xl font-bold text-[#c2400c] dark:text-[#ef6c22] tabular-nums">
-                          {formatCompactMga(erpState.bigData.projectedPayroll90dMga)}
-                        </div>
-                        <div className="mt-1 text-xs text-[#706052] dark:text-[#ada393]">
-                          Brut + CNaPS/OSTIE/FMFP inclus
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                      {/* Pipelines CDC */}
-                      <div className="lg:col-span-7 rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4">
-                        <div className="flex items-center justify-between">
-                          <h3 className="font-display text-base font-bold flex items-center gap-2">
-                            <Database className="w-4 h-4 text-[#c2400c] dark:text-[#ef6c22]" />
-                            Pipelines d’ingestion CDC (bigdata_svc)
-                          </h3>
-                          <span className="font-mono text-xs text-[#706052] dark:text-[#ada393]">
-                            Port :4006
-                          </span>
-                        </div>
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-xs sm:text-sm text-left">
-                            <thead>
-                              <tr className="border-b border-[#e9e2d4] dark:border-white/10 text-[#706052] dark:text-[#ada393]">
-                                <th className="py-2.5 font-medium">Pipeline</th>
-                                <th className="py-2.5 font-medium">Schéma source</th>
-                                <th className="py-2.5 font-medium text-right">Enreg.</th>
-                                <th className="py-2.5 font-medium text-right">Latence</th>
-                                <th className="py-2.5 font-medium text-right">État</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
-                              {erpState.bigData.pipelines.map((pipe) => (
-                                <tr key={pipe.id}>
-                                  <td className="py-3 font-medium">{pipe.name}</td>
-                                  <td className="py-3 font-mono text-xs text-[#706052] dark:text-[#ada393]">
-                                    {pipe.sourceSchema}
-                                  </td>
-                                  <td className="py-3 text-right font-mono tabular-nums">
-                                    {pipe.recordsIngested.toLocaleString('fr-FR')}
-                                  </td>
-                                  <td className="py-3 text-right font-mono tabular-nums text-[#706052] dark:text-[#ada393]">
-                                    {pipe.latencyMs} ms
-                                  </td>
-                                  <td className="py-3 text-right">
-                                    <span
-                                      className={`inline-flex items-center gap-1 text-xs font-semibold ${
-                                        pipe.status === 'Actif'
-                                          ? 'text-[#124c2a] dark:text-[#4da46b]'
-                                          : 'text-[#706052] dark:text-[#ada393]'
-                                      }`}
-                                    >
-                                      <CheckCircle2 className="w-3.5 h-3.5" />
-                                      {pipe.status}
-                                    </span>
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-
-                      {/* Alerts & Channel Distribution */}
-                      <div className="lg:col-span-5 space-y-6">
-                        <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
-                          <h3 className="font-display text-base font-bold flex items-center gap-2">
-                            <AlertTriangle className="w-4 h-4 text-[#c2400c] dark:text-[#ef6c22]" />
-                            Détection d’anomalies &amp; Signaux
-                          </h3>
-                          <div className="divide-y divide-[#e9e2d4] dark:divide-white/10 text-xs">
-                            {erpState.bigData.anomalyAlerts.map((alert, idx) => (
-                              <div key={`${alert.domain}-${idx}`} className="py-3 space-y-1">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="font-semibold">{alert.domain}</span>
-                                  <span
-                                    className={`inline-flex items-center gap-1 font-semibold ${
-                                      alert.severity === 'critical'
-                                        ? 'text-[#c6001e]'
-                                        : alert.severity === 'warning'
-                                          ? 'text-[#c2400c] dark:text-[#ef6c22]'
-                                          : 'text-[#124c2a] dark:text-[#4da46b]'
-                                    }`}
-                                  >
-                                    {alert.severity === 'critical' ? (
-                                      <>
-                                        <AlertTriangle className="w-3.5 h-3.5" /> Critique
-                                      </>
-                                    ) : alert.severity === 'warning' ? (
-                                      <>
-                                        <AlertTriangle className="w-3.5 h-3.5" /> Vigilance
-                                      </>
-                                    ) : (
-                                      <>
-                                        <CheckCircle2 className="w-3.5 h-3.5" /> Nominal
-                                      </>
-                                    )}
-                                  </span>
-                                </div>
-                                <p className="text-[#706052] dark:text-[#ada393] leading-relaxed">
-                                  {alert.message}
-                                </p>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
-                          <h3 className="font-display text-base font-bold flex items-center gap-2">
-                            <BarChart3 className="w-4 h-4 text-[#124c2a] dark:text-[#4da46b]" />
-                            Distribution des flux financiers
-                          </h3>
-                          <div className="space-y-3">
-                            {erpState.bigData.channelDistribution.map((ch) => (
-                              <div key={ch.channel} className="space-y-1 text-xs">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="font-medium">{ch.channel}</span>
-                                  <span className="font-mono tabular-nums text-[#706052] dark:text-[#ada393]">
-                                    {formatCompactMga(ch.totalMga)} · {ch.sharePercent}%
-                                  </span>
-                                </div>
-                                <div className="h-2 w-full rounded-full bg-[#f6f2e7] dark:bg-[#140e0a] overflow-hidden">
-                                  <div
-                                    className="h-full rounded-full bg-[#c2400c] dark:bg-[#ef6c22]"
-                                    style={{ width: `${Math.max(4, Math.min(100, ch.sharePercent))}%` }}
-                                  />
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                  <BigDataAiModule
+                    erpState={erpState}
+                    canCreate={can('bigdata_bi', 'create')}
+                    busyAction={busyAction}
+                    onRunAction={runAction}
+                  />
                 ))}
 
               {/* 6C. DOCUMENTS EXCHANGE, SIGNATURE & ONLINE STAMP */}

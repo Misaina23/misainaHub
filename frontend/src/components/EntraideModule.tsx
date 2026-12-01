@@ -60,7 +60,9 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
   const [trnCapacity, setTrnCapacity] = useState('30');
   const [trnIsPaid, setTrnIsPaid] = useState(true);
   const [trnFeeMga, setTrnFeeMga] = useState('50000');
+  const [trnProjectId, setTrnProjectId] = useState('');
   const [trnProject, setTrnProject] = useState('');
+  const [trnActivityId, setTrnActivityId] = useState('');
   const [trnMealId, setTrnMealId] = useState('');
   const [trnAutoMeal, setTrnAutoMeal] = useState(true);
 
@@ -86,7 +88,9 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
   const [distQty, setDistQty] = useState('50');
   const [distUnit, setDistUnit] = useState('kits');
   const [distUnitVal, setDistUnitVal] = useState('25000');
+  const [distProjectId, setDistProjectId] = useState('');
   const [distProject, setDistProject] = useState('');
+  const [distActivityId, setDistActivityId] = useState('');
   const [distFundingId, setDistFundingId] = useState('');
   const [distMealId, setDistMealId] = useState('');
   const [distAutoMeal, setDistAutoMeal] = useState(true);
@@ -94,8 +98,28 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
   const [distPayMethod, setDistPayMethod] = useState<NonNullable<EntraideDistribution['paymentMethod']>>('MVola');
   const [distPayRef, setDistPayRef] = useState('');
 
+  const mealProjects = erpState.mealProjects || [];
+  const mealActivities = erpState.mealActivities || [];
+
+  const trnFilteredActivities = useMemo(
+    () =>
+      trnProjectId
+        ? mealActivities.filter((a) => a.projectId === trnProjectId)
+        : mealActivities,
+    [mealActivities, trnProjectId]
+  );
+
+  const distFilteredActivities = useMemo(
+    () =>
+      distProjectId
+        ? mealActivities.filter((a) => a.projectId === distProjectId)
+        : mealActivities,
+    [mealActivities, distProjectId]
+  );
+
   const knownProjects = useMemo(() => {
     const set = new Set<string>();
+    mealProjects.forEach((p) => set.add(p.title));
     (erpState.mealIndicators || []).forEach((m) => set.add(m.projectName));
     (erpState.tasks || []).forEach((t) => set.add(t.projectName));
     (erpState.fundingSources || []).forEach((f) => {
@@ -109,6 +133,7 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
     });
     return Array.from(set);
   }, [
+    mealProjects,
     erpState.mealIndicators,
     erpState.tasks,
     erpState.fundingSources,
@@ -152,14 +177,18 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
       capacity: Number(trnCapacity),
       isPaid: trnIsPaid,
       feeMga: trnIsPaid ? Number(trnFeeMga) : 0,
+      projectId: trnProjectId || undefined,
       projectName: trnProject.trim() || undefined,
+      activityId: trnActivityId || undefined,
       mealIndicatorId: trnMealId || undefined,
       autoSyncMeal: trnMealId ? trnAutoMeal : false,
     });
     setTrnTitle('');
     setTrnTrainer('');
     setTrnTrainerEmpId('');
+    setTrnProjectId('');
     setTrnProject('');
+    setTrnActivityId('');
     setTrnMealId('');
     setShowTrainingForm(false);
   };
@@ -196,7 +225,9 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
       unitLabel: distUnit.trim() || 'unités',
       unitValueMga: Number(distUnitVal),
       responsibleEmployeeId: distRespEmpId || undefined,
+      projectId: distProjectId || undefined,
       projectName: distProject.trim() || undefined,
+      activityId: distActivityId || undefined,
       mealIndicatorId: distMealId || undefined,
       autoSyncMeal: distMealId ? distAutoMeal : false,
       fundingSourceId: distFundingId || undefined,
@@ -205,6 +236,9 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
     });
     setDistItem('');
     setDistBeneficiary('');
+    setDistProjectId('');
+    setDistProject('');
+    setDistActivityId('');
     setDistPayRef('');
     setShowDistForm(false);
   };
@@ -365,16 +399,63 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Projet rattaché (optionnel)</label>
-              <input
-                list="misainahub-entraide-projects"
-                value={trnProject}
-                onChange={(e) => setTrnProject(e.target.value)}
-                placeholder="ex: Programme Formation 2026"
+              <label className="block text-xs font-medium mb-1">Projet structuré (MEAL)</label>
+              {mealProjects.length > 0 ? (
+                <select
+                  value={trnProjectId}
+                  onChange={(e) => {
+                    const pid = e.target.value;
+                    setTrnProjectId(pid);
+                    setTrnActivityId('');
+                    const prj = mealProjects.find((p) => p.id === pid);
+                    if (prj) setTrnProject(prj.title);
+                  }}
+                  className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+                >
+                  <option value="">-- Projet libre / Sans --</option>
+                  {mealProjects.map((prj) => (
+                    <option key={prj.id} value={prj.id}>
+                      {prj.code} · {prj.title}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  list="misainahub-entraide-projects"
+                  value={trnProject}
+                  onChange={(e) => setTrnProject(e.target.value)}
+                  placeholder="ex: Programme Formation 2026"
+                  className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+                />
+              )}
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Activité (ACT-01, 02...)</label>
+              <select
+                value={trnActivityId}
+                onChange={(e) => {
+                  const aid = e.target.value;
+                  setTrnActivityId(aid);
+                  const act = mealActivities.find((a) => a.id === aid);
+                  if (act) {
+                    setTrnProjectId(act.projectId);
+                    setTrnProject(act.projectName);
+                    if (act.indicatorId && !trnMealId) {
+                      setTrnMealId(act.indicatorId);
+                    }
+                  }
+                }}
                 className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
-              />
+              >
+                <option value="">-- Sans activité --</option>
+                {trnFilteredActivities.map((act) => (
+                  <option key={act.id} value={act.id}>
+                    {act.code} · {act.title}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-xs font-medium mb-1">Indicateur MEAL (optionnel)</label>
@@ -524,16 +605,63 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Projet rattaché (optionnel)</label>
-              <input
-                list="misainahub-entraide-projects"
-                value={distProject}
-                onChange={(e) => setDistProject(e.target.value)}
-                placeholder="ex: Action RSE / Programme Social"
+              <label className="block text-xs font-medium mb-1">Projet structuré (MEAL)</label>
+              {mealProjects.length > 0 ? (
+                <select
+                  value={distProjectId}
+                  onChange={(e) => {
+                    const pid = e.target.value;
+                    setDistProjectId(pid);
+                    setDistActivityId('');
+                    const prj = mealProjects.find((p) => p.id === pid);
+                    if (prj) setDistProject(prj.title);
+                  }}
+                  className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+                >
+                  <option value="">-- Projet libre / Sans --</option>
+                  {mealProjects.map((prj) => (
+                    <option key={prj.id} value={prj.id}>
+                      {prj.code} · {prj.title}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  list="misainahub-entraide-projects"
+                  value={distProject}
+                  onChange={(e) => setDistProject(e.target.value)}
+                  placeholder="ex: Action RSE / Programme Social"
+                  className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+                />
+              )}
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Activité (ACT-01, 02...)</label>
+              <select
+                value={distActivityId}
+                onChange={(e) => {
+                  const aid = e.target.value;
+                  setDistActivityId(aid);
+                  const act = mealActivities.find((a) => a.id === aid);
+                  if (act) {
+                    setDistProjectId(act.projectId);
+                    setDistProject(act.projectName);
+                    if (act.indicatorId && !distMealId) {
+                      setDistMealId(act.indicatorId);
+                    }
+                  }
+                }}
                 className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
-              />
+              >
+                <option value="">-- Sans activité --</option>
+                {distFilteredActivities.map((act) => (
+                  <option key={act.id} value={act.id}>
+                    {act.code} · {act.title}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-xs font-medium mb-1">Financement / Budget affecté</label>
@@ -705,6 +833,11 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                       {trn.projectName && (
                         <span className="rounded bg-[#124c2a]/10 dark:bg-[#4da46b]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#124c2a] dark:text-[#4da46b]">
                           Projet : {trn.projectName}
+                        </span>
+                      )}
+                      {trn.activityCode && (
+                        <span className="rounded bg-[#c2400c]/12 dark:bg-[#ef6c22]/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#c2400c] dark:text-[#ef6c22]">
+                          {trn.activityCode}
                         </span>
                       )}
                       {trn.mealIndicatorCode && (
@@ -966,6 +1099,11 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                         {dist.projectName && (
                           <span className="rounded bg-[#124c2a]/10 dark:bg-[#4da46b]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#124c2a] dark:text-[#4da46b]">
                             {dist.projectName}
+                          </span>
+                        )}
+                        {dist.activityCode && (
+                          <span className="rounded bg-[#c2400c]/12 dark:bg-[#ef6c22]/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#c2400c] dark:text-[#ef6c22]">
+                            {dist.activityCode}
                           </span>
                         )}
                         {dist.mealIndicatorCode && (

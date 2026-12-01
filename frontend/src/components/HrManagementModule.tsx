@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  FileCheck2,
   FileText,
   History,
   Laptop,
@@ -14,6 +15,7 @@ import {
   LogIn,
   LogOut,
   PackageCheck,
+  PenTool,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -22,6 +24,7 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  DocumentExchangeItem,
   EmployeePayrollEntry,
   ErpStatePayload,
   HrContract,
@@ -36,6 +39,7 @@ interface HrManagementModuleProps {
   erpState: ErpStatePayload;
   activeRoleName: string;
   hasInventoryModule: boolean;
+  hasDocumentsModule?: boolean;
   canCreate: boolean;
   canUpdate: boolean;
   busyAction: string | null;
@@ -46,6 +50,7 @@ interface HrManagementModuleProps {
     body: Record<string, unknown>
   ) => Promise<void>;
   onSelectPayslip: (entry: EmployeePayrollEntry) => void;
+  onNavigateSection?: (section: 'documents') => void;
 }
 
 const CONTRACT_TYPES: HrContractType[] = [
@@ -78,11 +83,13 @@ export const HrManagementModule: React.FC<HrManagementModuleProps> = ({
   erpState,
   activeRoleName,
   hasInventoryModule,
+  hasDocumentsModule = false,
   canCreate,
   canUpdate,
   busyAction,
   onRunAction,
   onSelectPayslip,
+  onNavigateSection,
 }) => {
   const [activeTab, setActiveTab] = useState<HrSubTab>('payroll');
 
@@ -194,6 +201,26 @@ export const HrManagementModule: React.FC<HrManagementModuleProps> = ({
     }
     return map;
   }, [serviceAssets]);
+
+  const documentsById = useMemo(() => {
+    const map = new Map<string, DocumentExchangeItem>();
+    for (const doc of erpState.documents || []) {
+      map.set(doc.id, doc);
+    }
+    return map;
+  }, [erpState.documents]);
+
+  const docsByEmployee = useMemo(() => {
+    const map = new Map<string, DocumentExchangeItem[]>();
+    for (const doc of erpState.documents || []) {
+      if (doc.employeeId) {
+        const list = map.get(doc.employeeId) || [];
+        list.push(doc);
+        map.set(doc.employeeId, list);
+      }
+    }
+    return map;
+  }, [erpState.documents]);
 
   const assetStats = useMemo(() => {
     const total = serviceAssets.length;
@@ -678,14 +705,27 @@ export const HrManagementModule: React.FC<HrManagementModuleProps> = ({
                   {erpState.employees.map((emp) => {
                     const pay = erpState.payrollByEmployee.find((p) => p.employeeId === emp.id);
                     const heldAssets = (assetsByEmployee.get(emp.id) || []).length;
+                    const empDocs = docsByEmployee.get(emp.id) || [];
                     return (
                       <tr key={emp.id} className="hover:bg-[#fcf7e8]/50 dark:hover:bg-white/[0.02]">
                         <td className="px-4 py-3 font-mono font-semibold">{emp.matricule}</td>
                         <td className="px-4 py-3">
                           <div className="font-medium">{emp.fullName}</div>
-                          <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                            {emp.department} · {emp.jobTitle}
-                            {heldAssets > 0 ? ` · ${heldAssets} matériel(s)` : ''}
+                          <div className="text-xs text-[#706052] dark:text-[#ada393] flex flex-wrap items-center gap-2">
+                            <span>
+                              {emp.department} · {emp.jobTitle}
+                              {heldAssets > 0 ? ` · ${heldAssets} matériel(s)` : ''}
+                            </span>
+                            {hasDocumentsModule && empDocs.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => onNavigateSection?.('documents')}
+                                className="inline-flex items-center gap-1 rounded bg-[#124c2a]/10 dark:bg-[#4da46b]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#124c2a] dark:text-[#4da46b] hover:underline cursor-pointer"
+                              >
+                                <FileCheck2 className="w-3 h-3" />
+                                {empDocs.length} doc(s) RH
+                              </button>
+                            )}
                           </div>
                         </td>
                         <td className="px-4 py-3">
@@ -1268,6 +1308,7 @@ export const HrManagementModule: React.FC<HrManagementModuleProps> = ({
                   (ctr.status === 'En passation' || ctr.status === 'Rupture / Clôturé') &&
                   returnableHeld.length > 0;
                 const isEditing = editingContractId === ctr.id;
+                const linkedDoc = ctr.linkedDocumentId ? documentsById.get(ctr.linkedDocumentId) : undefined;
 
                 return (
                   <div
@@ -1301,6 +1342,20 @@ export const HrManagementModule: React.FC<HrManagementModuleProps> = ({
                           >
                             {ctr.status}
                           </span>
+                          {hasDocumentsModule && (ctr.linkedDocumentRef || linkedDoc) && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigateSection?.('documents')}
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${
+                                linkedDoc?.status === 'Signé & Tamponné'
+                                  ? 'bg-[#124c2a]/15 text-[#124c2a] dark:text-[#4da46b]'
+                                  : 'bg-[#c2400c]/15 text-[#c2400c] dark:text-[#ef6c22]'
+                              }`}
+                            >
+                              <FileCheck2 className="w-3 h-3" />
+                              {ctr.linkedDocumentRef || linkedDoc?.reference} · {linkedDoc?.status || 'Lié'}
+                            </button>
+                          )}
                         </div>
 
                         <div className="text-xs text-[#706052] dark:text-[#ada393] flex flex-wrap gap-x-4 gap-y-1">
@@ -1326,6 +1381,24 @@ export const HrManagementModule: React.FC<HrManagementModuleProps> = ({
 
                       {canUpdate && (
                         <div className="flex flex-wrap items-center gap-2">
+                          {!ctr.linkedDocumentId && hasDocumentsModule && (
+                            <button
+                              type="button"
+                              disabled={busyAction === `ctr-sign-${ctr.id}`}
+                              onClick={() =>
+                                void onRunAction(
+                                  `ctr-sign-${ctr.id}`,
+                                  `/api/v1/hr/contracts/${ctr.id}/send-to-sign`,
+                                  'POST',
+                                  {}
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#124c2a] text-white px-3 py-1.5 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                            >
+                              <PenTool className="w-3.5 h-3.5" />
+                              DocuSign / Faire signer
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -1707,6 +1780,7 @@ export const HrManagementModule: React.FC<HrManagementModuleProps> = ({
               {filteredAssets.map((ast) => {
                 const isModalOpen = activeAssetModal?.id === ast.id;
                 const isHistoryOpen = expandedAssetHistoryId === ast.id;
+                const linkedDoc = ast.linkedDocumentId ? documentsById.get(ast.linkedDocumentId) : undefined;
 
                 return (
                   <div
@@ -1745,6 +1819,20 @@ export const HrManagementModule: React.FC<HrManagementModuleProps> = ({
                           >
                             {ast.status}
                           </span>
+                          {hasDocumentsModule && (ast.linkedDocumentRef || linkedDoc) && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigateSection?.('documents')}
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${
+                                linkedDoc?.status === 'Signé & Tamponné'
+                                  ? 'bg-[#124c2a]/15 text-[#124c2a] dark:text-[#4da46b]'
+                                  : 'bg-[#c2400c]/15 text-[#c2400c] dark:text-[#ef6c22]'
+                              }`}
+                            >
+                              <FileCheck2 className="w-3 h-3" />
+                              PV {ast.linkedDocumentRef || linkedDoc?.reference} · {linkedDoc?.status || 'Lié'}
+                            </button>
+                          )}
                         </div>
 
                         <div className="text-xs text-[#706052] dark:text-[#ada393] flex flex-wrap gap-x-4 gap-y-1">
@@ -1771,6 +1859,24 @@ export const HrManagementModule: React.FC<HrManagementModuleProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {!ast.linkedDocumentId && hasDocumentsModule && canUpdate && ast.status === 'Attribué' && (
+                          <button
+                            type="button"
+                            disabled={busyAction === `ast-sign-${ast.id}`}
+                            onClick={() =>
+                              void onRunAction(
+                                `ast-sign-${ast.id}`,
+                                `/api/v1/hr/assets/${ast.id}/send-to-sign`,
+                                'POST',
+                                {}
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#24180f] dark:bg-[#ef6c22] text-[#fefcf4] dark:text-[#1a0b05] px-3 py-1.5 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                          >
+                            <PenTool className="w-3.5 h-3.5" />
+                            PV à signer
+                          </button>
+                        )}
                         {canUpdate && ast.status !== 'Attribué' && ast.status !== 'Clôturé (non restituable)' && (
                           <button
                             type="button"
