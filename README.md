@@ -1,43 +1,43 @@
-# MisainaHUB ERP — Développé par DevMisaina (DM)
+# MisainaHUB ERP
 
-Plateforme ERP tout-en-un pensée pour les entreprises de Madagascar (Paie CNaPS / OSTIE / FMFP / IRSA, facturation en Ariary, Mobile Money MVola / Orange Money / Airtel Money, comptabilité PCG 2005, achats, stocks multi-entrepôts, CRM, projets Kanban et conformité juridique).
+Plateforme ERP tout-en-un pour les entreprises, ONG et associations de Madagascar (Paie CNaPS / OSTIE / FMFP / IRSA, facturation en Ariary, Mobile Money MVola / Orange Money / Airtel Money, comptabilité PCG 2005, achats, stocks multi-entrepôts, CRM, projets MEAL & Kanban, Big Data BI, signature de documents avec cachet en ligne et entraide).
 
-## Structure du projet
+## Structure du projet (`frontend/` et `backend/`)
 
 ```text
 MisainaHUB/
-├── docker-compose.yml              # Orchestration PostgreSQL 16 + Redis + 5 Microservices + Gateway + Nginx
-├── server.ts                       # Passerelle API unifiée + serveur Vite (port 3000)
-├── src/                            # Point d'entrée Vite React
+├── docker-compose.yml              # Orchestration PostgreSQL 16 + Redis + 8 Microservices + Gateway + Frontend
+├── index.html                      # Point d'entrée HTML pointant vers frontend/src/main.tsx
+├── server.ts                       # Passerelle unifiée pour l'aperçu (port 3000)
 ├── frontend/
 │   ├── Dockerfile                  # Build multi-stage React -> Nginx
+│   ├── start.sh                    # Script de démarrage Frontend (Nginx ou Vite)
 │   ├── nginx.conf                  # Reverse proxy /api/v1 -> api-gateway
-│   └── src/
-│       ├── components/             # Logos animés MHUB & DM, LandingPage, ErpWorkspace
-│       ├── data/                   # 12 domaines métier, 135+ modules, tarifs Ariary, FAQ
-│       ├── types/                  # Modèles TypeScript ERP
-│       └── utils/                  # Moteur fiscal malgache (CNaPS, OSTIE, IRSA)
+│   └── src/                        # Application React complète (App, main, styles, assets, composants)
 └── backend/
-    ├── Dockerfile.service          # Image Node 22 Alpine paramétrée pour chaque microservice
+    ├── Dockerfile                  # Image Node 22 Alpine dédiée au backend
+    ├── start.sh                    # Script de démarrage Backend (API Gateway ou microservice)
     ├── database/
-    │   ├── schema.sql              # Schéma PostgreSQL 16 multi-schémas (auth_svc, hr_svc, sales_svc, inventory_svc, finance_svc)
-    │   └── seed.sql                # Données initiales Madagascar en Ariary
+    │   ├── schema.sql              # Schéma PostgreSQL 16 multi-schémas
+    │   └── seed.sql                # Base vierge sans données publiques
     ├── gateway/
-    │   └── router.ts               # API Gateway (/api/v1/*)
-    ├── services/
-    │   ├── auth-service/           # Authentification, RBAC & journal d'audit
-    │   ├── hr-payroll-service/     # RH, congés & moteur de paie CNaPS/OSTIE/IRSA
-    │   ├── sales-crm-service/      # CRM, facturation Ariary & Mobile Money
-    │   ├── inventory-service/      # Achats, fournisseurs & stocks multi-entrepôts
-    │   └── finance-projects-service/ # Comptabilité PCG 2005, Kanban & juridique
-    └── shared/
-        ├── pgPool.ts               # Configuration pool PostgreSQL pour conteneurs Docker
-        ├── store.ts                # Persistance locale pour prévisualisation instantanée
-        └── taxEngine.ts            # Calculateur officiel IRSA / CNaPS / OSTIE / FMFP
+    │   ├── router.ts               # API Gateway (/api/v1/*)
+    │   └── server.ts               # Serveur API Gateway autonome (sans Vite)
+    ├── services/                   # 8 microservices (auth, hr-payroll, sales-crm, inventory, finance-projects, bigdata-analytics, docs-signature, entraide)
+    └── shared/                     # Moteur fiscal Madagascar, config PostgreSQL & store persistant
 ```
 
-## Déploiement Docker (PostgreSQL 16 + Microservices)
+## Déploiement séparé Frontend / Backend
 
 ```bash
+# Backend autonome (API Gateway ou microservice spécifique)
+docker build -f backend/Dockerfile -t misainahub-backend .
+./backend/start.sh
+
+# Frontend autonome (Nginx)
+docker build -f frontend/Dockerfile -t misainahub-frontend .
+./frontend/start.sh
+
+# Stack complète PostgreSQL 16 + Microservices + Frontend
 docker compose up --build -d
 ```

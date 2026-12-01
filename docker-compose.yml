@@ -34,11 +34,10 @@ services:
   auth-service:
     build:
       context: .
-      dockerfile: backend/Dockerfile.service
-      args:
-        ENTRY_FILE: backend/services/auth-service/index.ts
+      dockerfile: backend/Dockerfile
     container_name: misainahub-auth-service
     environment:
+      SERVICE_NAME: auth-service
       PORT: 4001
       STANDALONE_SERVICE: "true"
       PGHOST: postgres
@@ -54,11 +53,10 @@ services:
   hr-payroll-service:
     build:
       context: .
-      dockerfile: backend/Dockerfile.service
-      args:
-        ENTRY_FILE: backend/services/hr-payroll-service/index.ts
+      dockerfile: backend/Dockerfile
     container_name: misainahub-hr-payroll-service
     environment:
+      SERVICE_NAME: hr-payroll-service
       PORT: 4002
       STANDALONE_SERVICE: "true"
       PGHOST: postgres
@@ -74,11 +72,10 @@ services:
   sales-crm-service:
     build:
       context: .
-      dockerfile: backend/Dockerfile.service
-      args:
-        ENTRY_FILE: backend/services/sales-crm-service/index.ts
+      dockerfile: backend/Dockerfile
     container_name: misainahub-sales-crm-service
     environment:
+      SERVICE_NAME: sales-crm-service
       PORT: 4003
       STANDALONE_SERVICE: "true"
       PGHOST: postgres
@@ -94,11 +91,10 @@ services:
   inventory-service:
     build:
       context: .
-      dockerfile: backend/Dockerfile.service
-      args:
-        ENTRY_FILE: backend/services/inventory-service/index.ts
+      dockerfile: backend/Dockerfile
     container_name: misainahub-inventory-service
     environment:
+      SERVICE_NAME: inventory-service
       PORT: 4004
       STANDALONE_SERVICE: "true"
       PGHOST: postgres
@@ -114,11 +110,10 @@ services:
   finance-projects-service:
     build:
       context: .
-      dockerfile: backend/Dockerfile.service
-      args:
-        ENTRY_FILE: backend/services/finance-projects-service/index.ts
+      dockerfile: backend/Dockerfile
     container_name: misainahub-finance-projects-service
     environment:
+      SERVICE_NAME: finance-projects-service
       PORT: 4005
       STANDALONE_SERVICE: "true"
       PGHOST: postgres
@@ -134,11 +129,10 @@ services:
   bigdata-analytics-service:
     build:
       context: .
-      dockerfile: backend/Dockerfile.service
-      args:
-        ENTRY_FILE: backend/services/bigdata-analytics-service/index.ts
+      dockerfile: backend/Dockerfile
     container_name: misainahub-bigdata-analytics-service
     environment:
+      SERVICE_NAME: bigdata-analytics-service
       PORT: 4006
       STANDALONE_SERVICE: "true"
       PGHOST: postgres
@@ -154,11 +148,10 @@ services:
   docs-signature-service:
     build:
       context: .
-      dockerfile: backend/Dockerfile.service
-      args:
-        ENTRY_FILE: backend/services/docs-signature-service/index.ts
+      dockerfile: backend/Dockerfile
     container_name: misainahub-docs-signature-service
     environment:
+      SERVICE_NAME: docs-signature-service
       PORT: 4007
       STANDALONE_SERVICE: "true"
       PGHOST: postgres
@@ -174,11 +167,10 @@ services:
   entraide-service:
     build:
       context: .
-      dockerfile: backend/Dockerfile.service
-      args:
-        ENTRY_FILE: backend/services/entraide-service/index.ts
+      dockerfile: backend/Dockerfile
     container_name: misainahub-entraide-service
     environment:
+      SERVICE_NAME: entraide-service
       PORT: 4008
       STANDALONE_SERVICE: "true"
       PGHOST: postgres
@@ -194,12 +186,11 @@ services:
   api-gateway:
     build:
       context: .
-      dockerfile: backend/Dockerfile.service
-      args:
-        ENTRY_FILE: server.ts
+      dockerfile: backend/Dockerfile
     container_name: misainahub-api-gateway
     environment:
       NODE_ENV: production
+      SERVICE_NAME: gateway
       PORT: 3000
       PGHOST: postgres
       PGDATABASE: ${PGDATABASE:-misainahub_erp}

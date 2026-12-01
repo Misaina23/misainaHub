@@ -22,6 +22,8 @@ import {
   TARGET_PROFILES,
 } from '../data/domains';
 import { formatMga } from '../utils/madagascarTax';
+import heroWorkspaceImg from '../assets/images/misainahub_workspace_hero_1796133449843.jpg';
+import teamCollabImg from '../assets/images/misainahub_team_collab_1796133450854.jpg';
 
 interface LandingPageProps {
   theme: 'light' | 'dark';
@@ -264,7 +266,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       <div className="relative h-44 rounded-lg overflow-hidden border border-[#e9e2d4] dark:border-white/10">
                         {!heroImgFailed ? (
                           <img
-                            src="/src/assets/images/misainahub_workspace_hero_1796133449843.jpg"
+                            src={heroWorkspaceImg}
                             alt="Équipe utilisant MisainaHUB ERP dans des bureaux à Antananarivo"
                             referrerPolicy="no-referrer"
                             onError={() => setHeroImgFailed(true)}
@@ -676,7 +678,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="rounded-xl overflow-hidden border border-[#e9e2d4] dark:border-white/10 aspect-[4/3]">
                   {!teamImgFailed ? (
                     <img
-                      src="/src/assets/images/misainahub_team_collab_1796133450854.jpg"
+                      src={teamCollabImg}
                       alt="Équipe d'ingénierie et de finance travaillant sur MisainaHUB"
                       referrerPolicy="no-referrer"
                       onError={() => setTeamImgFailed(true)}

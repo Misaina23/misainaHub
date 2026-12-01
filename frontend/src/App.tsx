@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { MhubIntroOverlay } from '../frontend/src/components/BrandLogos';
-import { LandingPage } from '../frontend/src/components/LandingPage';
-import { CompanyAuthModal } from '../frontend/src/components/CompanyAuthModal';
-import { ErpWorkspace, type WorkspaceSection } from '../frontend/src/components/ErpWorkspace';
-import type { ErpModuleKey, ErpStatePayload, HealthPayload } from '../frontend/src/types/erp';
+import { MhubIntroOverlay } from './components/BrandLogos';
+import { LandingPage } from './components/LandingPage';
+import { CompanyAuthModal } from './components/CompanyAuthModal';
+import { ErpWorkspace, type WorkspaceSection } from './components/ErpWorkspace';
+import type { ErpModuleKey, ErpStatePayload, HealthPayload } from './types/erp';
 
 const TOKEN_STORAGE_KEY = 'misainahub_session_token';
 
