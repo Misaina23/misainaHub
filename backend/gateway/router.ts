@@ -3,9 +3,11 @@ import { calculateMadagascarPayroll } from '../shared/taxEngine.ts';
 import {
   ALL_ERP_MODULES,
   appendAuditLog,
+  appendNotification,
   appendStockMovement,
   authenticateMemberByEmail,
   computeBigDataReport,
+  computeDailyQrSignature,
   createFullPermissions,
   createOrganizationWorkspace,
   DEFAULT_ATTENDANCE_RULE,
@@ -137,6 +139,8 @@ function serializeOrgState(org: OrganizationWorkspace) {
     attendanceRecords: org.attendanceRecords || [],
     hrContracts: org.hrContracts || [],
     serviceAssets: org.serviceAssets || [],
+    meetings: org.meetings || [],
+    notifications: org.notifications || [],
     stockMovements: org.stockMovements || [],
     mealProjects: org.mealProjects || [],
     mealActivities: org.mealActivities || [],
@@ -657,7 +661,78 @@ apiGatewayRouter.post('/hr/employees', (req, res) => {
   res.status(201).json(serializeOrgState(nextOrg));
 });
 
-// 9. HR Service — Approve / Reject Leave Request
+// 9. HR Service — Submit & Approve/Reject Leave Request
+apiGatewayRouter.post('/hr/leaves', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  if (!ctx.org.enabledModules.includes('hr')) {
+    return res.status(403).json({ error: `Module "hr" non activé pour l’espace ${ctx.org.name}.` });
+  }
+  const role = ctx.org.roles.find((r) => r.id === ctx.effectiveMember.roleId) || ctx.org.roles[0];
+  const canSubmit =
+    Boolean(role?.permissions?.conges?.create) ||
+    Boolean(role?.permissions?.rh_paie?.read) ||
+    ctx.effectiveMember.status === 'active';
+  if (!canSubmit) {
+    return res.status(403).json({ error: 'Accès refusé pour soumettre une demande de congé.' });
+  }
+
+  const { employeeId, leaveType, startDate, endDate, daysCount, reason, interimName } = req.body ?? {};
+  if (!leaveType || !startDate || !endDate) {
+    return res.status(400).json({ error: 'Nature du congé, date de départ et date de reprise requises.' });
+  }
+
+  const cleanStart = String(startDate).slice(0, 10);
+  const cleanEnd = String(endDate).slice(0, 10);
+  const parsedDays = Math.max(1, Math.round(Number(daysCount || 1)));
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const matchedEmp =
+      (employeeId ? org.employees.find((e) => e.id === employeeId) : undefined) ||
+      org.employees.find(
+        (e) => e.fullName.toLowerCase() === ctx.effectiveMember.fullName.toLowerCase()
+      );
+
+    const empName = matchedEmp?.fullName || ctx.effectiveMember.fullName;
+    const empDept = matchedEmp?.department || ctx.effectiveMember.department || 'Équipe';
+    const leaveId = `lve-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+
+    org.leaves.unshift({
+      id: leaveId,
+      employeeId: matchedEmp?.id || ctx.effectiveMember.id,
+      employeeName: empName,
+      department: empDept,
+      leaveType: String(leaveType).trim(),
+      startDate: cleanStart,
+      endDate: cleanEnd,
+      daysCount: parsedDays,
+      reason: String(reason || 'Demande soumise depuis MisainaHUB Mobile / RH').trim(),
+      interimName: interimName ? String(interimName).trim() : undefined,
+      status: 'pending',
+      createdAt: new Date().toISOString().slice(0, 10),
+    });
+
+    appendNotification(org, {
+      title: `Nouvelle demande de congé — ${empName}`,
+      body: `${String(leaveType).trim()} (${parsedDays}j : du ${cleanStart} au ${cleanEnd}). En attente de validation RH.`,
+      category: 'conge',
+      actionTarget: 'hr',
+      resourceRef: leaveId,
+    });
+
+    appendAuditLog(org, {
+      actorName: ctx.effectiveMember.fullName,
+      actorRole: role?.name || 'Collaborateur',
+      serviceName: 'hr-payroll-service',
+      action: 'Demande de congé soumise',
+      resourceRef: `${empName} · ${String(leaveType).trim()} (${parsedDays}j)`,
+    });
+  });
+
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
 apiGatewayRouter.patch('/hr/leaves/:id', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
@@ -676,6 +751,20 @@ apiGatewayRouter.patch('/hr/leaves/:id', (req, res) => {
     if (leave) {
       found = true;
       leave.status = status;
+      const targetMember = org.members.find(
+        (m) => m.fullName.toLowerCase() === leave.employeeName.toLowerCase()
+      );
+      appendNotification(org, {
+        title: status === 'approved' ? 'Congé approuvé par les RH' : 'Demande de congé refusée',
+        body: `Votre demande (${leave.leaveType}, ${leave.daysCount}j : ${leave.startDate} → ${leave.endDate}) a été ${
+          status === 'approved' ? 'approuvée' : 'refusée'
+        } par ${access.actorName}.`,
+        category: 'conge',
+        recipientMemberId: targetMember?.id,
+        recipientName: leave.employeeName,
+        actionTarget: 'hr',
+        resourceRef: leave.id,
+      });
       appendAuditLog(org, {
         actorName: access.actorName,
         actorRole: access.actorRole,
@@ -726,10 +815,16 @@ apiGatewayRouter.patch('/hr/attendance/rule', (req, res) => {
 apiGatewayRouter.post('/hr/attendance/scan', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
+  const role = ctx.org.roles.find((r) => r.id === ctx.effectiveMember.roleId) || ctx.org.roles[0];
+  const isSecurityRole =
+    role?.id === 'role-security' ||
+    /sécurité|securite|accueil|vigile/i.test(role?.name || '');
   const access = checkAccess(ctx, 'rh_paie', 'create', 'hr');
-  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  if (!access.allowed && !(isSecurityRole && ctx.org.enabledModules.includes('hr'))) {
+    return res.status(access.statusCode).json({ error: access.error });
+  }
 
-  const { employeeId, badgeOrMatricule, eventType, date, time, source } = req.body ?? {};
+  const { employeeId, badgeOrMatricule, qrPayload, eventType, date, time, source } = req.body ?? {};
   const targetDate = String(date || new Date().toISOString().slice(0, 10)).slice(0, 10);
   const nowTime = new Date().toTimeString().slice(0, 5);
   const targetTime = /^\d{2}:\d{2}$/.test(String(time || '')) ? String(time) : nowTime;
@@ -737,13 +832,40 @@ apiGatewayRouter.post('/hr/attendance/scan', (req, res) => {
   let lookupError: string | null = null;
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
-    const needle = String(badgeOrMatricule || '').trim().toLowerCase();
+
+    let extractedIdentifier = String(badgeOrMatricule || '').trim();
+    let scanSource: 'Badge / Matricule' | 'Manuel' =
+      source === 'Badge / Matricule' ? 'Badge / Matricule' : 'Manuel';
+
+    // Support dynamic QR Pass from employee phone ("oubli de badge"): MHQR:<orgSlug>:<identifier>:<sig>
+    const rawQr = String(qrPayload || badgeOrMatricule || '').trim();
+    if (rawQr.startsWith('MHQR:')) {
+      const parts = rawQr.split(':');
+      if (parts.length >= 4) {
+        const [, qrSlug, qrIdentifier, qrSig] = parts;
+        if (qrSlug !== org.slug && qrSlug !== org.id) {
+          lookupError = 'Ce QR Pass appartient à une autre organisation.';
+          return;
+        }
+        const expectedSig = computeDailyQrSignature(org.id, qrIdentifier, targetDate);
+        if (qrSig !== expectedSig) {
+          lookupError = 'QR Pass expiré ou invalide pour aujourd’hui. Demandez à l’employé de rafraîchir son QR Pass.';
+          return;
+        }
+        extractedIdentifier = qrIdentifier;
+        scanSource = 'Badge / Matricule';
+      }
+    }
+
+    const needle = extractedIdentifier.toLowerCase();
     const emp =
       org.employees.find((e) => e.id === employeeId) ||
       org.employees.find(
         (e) =>
           needle.length > 0 &&
-          (e.matricule.toLowerCase() === needle || e.fullName.toLowerCase() === needle)
+          (e.matricule.toLowerCase() === needle ||
+            e.fullName.toLowerCase() === needle ||
+            e.id.toLowerCase() === needle)
       );
 
     if (!emp) {
@@ -776,11 +898,24 @@ apiGatewayRouter.post('/hr/attendance/scan', (req, res) => {
       time: targetTime,
       occurredAt: `${targetDate}T${targetTime}:00`,
       recordedBy: access.actorName,
-      source: source === 'Badge / Matricule' ? 'Badge / Matricule' : 'Manuel',
+      source: scanSource,
     });
     org.attendanceEvents = org.attendanceEvents!.slice(0, 1000);
 
     recomputeAttendanceForDate(org, targetDate);
+
+    const matchedMember = org.members.find(
+      (m) => m.fullName.toLowerCase() === emp.fullName.toLowerCase()
+    );
+    appendNotification(org, {
+      title: resolvedType === 'entry' ? `Entrée validée (${targetTime})` : `Sortie validée (${targetTime})`,
+      body: `Pointage ${rawQr.startsWith('MHQR:') ? 'par QR Pass mobile' : 'par badge/matricule'} enregistré par ${access.actorName} (${emp.matricule}).`,
+      category: 'badge',
+      recipientMemberId: matchedMember?.id,
+      recipientName: emp.fullName,
+      actionTarget: 'qrpass',
+      resourceRef: emp.matricule,
+    });
 
     appendAuditLog(org, {
       actorName: access.actorName,
@@ -4140,6 +4275,296 @@ apiGatewayRouter.patch('/entraide/distributions/:id/status', (req, res) => {
   });
 
   if (!found) return res.status(404).json({ error: 'Distribution introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+// 18. Mobile Employé & Sécurité Endpoints (QR Pass Oubli Badge, Échange Collègues, Réunions, Notifications)
+apiGatewayRouter.get('/mobile/my-qr-pass', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+
+  const today = new Date().toISOString().slice(0, 10);
+  const matchedEmp = ctx.org.employees.find(
+    (e) => e.fullName.toLowerCase() === ctx.effectiveMember.fullName.toLowerCase()
+  );
+  const identifier = matchedEmp?.matricule || ctx.effectiveMember.fullName;
+  const sig = computeDailyQrSignature(ctx.org.id, identifier, today);
+  const qrPayload = `MHQR:${ctx.org.slug}:${identifier}:${sig}`;
+
+  res.json({
+    qrPayload,
+    identifier,
+    employeeId: matchedEmp?.id || null,
+    matricule: matchedEmp?.matricule || 'SANS-MATRICULE',
+    fullName: matchedEmp?.fullName || ctx.effectiveMember.fullName,
+    department: matchedEmp?.department || ctx.effectiveMember.department,
+    jobTitle: matchedEmp?.jobTitle || 'Collaborateur',
+    organizationName: ctx.org.name,
+    structureType: ctx.org.structureType,
+    validDate: today,
+  });
+});
+
+apiGatewayRouter.post('/documents/peer-share', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  if (!ctx.org.enabledModules.includes('documents')) {
+    return res.status(403).json({ error: `Module "documents" non activé pour l’espace ${ctx.org.name}.` });
+  }
+
+  const role = ctx.org.roles.find((r) => r.id === ctx.effectiveMember.roleId) || ctx.org.roles[0];
+  const { recipientMemberId, title, category, summaryContent, fileName, attachmentDataUrl } = req.body ?? {};
+  if (!recipientMemberId || !title || !String(title).trim()) {
+    return res.status(400).json({ error: 'Destinataire collègue et titre du document requis.' });
+  }
+
+  let errMsg: string | null = null;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const recipient = org.members.find((m) => m.id === recipientMemberId);
+    if (!recipient) {
+      errMsg = 'Collègue destinataire introuvable.';
+      return;
+    }
+
+    const seq = 100 + org.documents.length + 1;
+    const reference = `COL-DOC-2026-0${seq}`;
+    const docId = `doc-peer-${Date.now()}`;
+    const safeFileName =
+      String(fileName || '').trim() ||
+      `${String(title)
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')}.html`;
+
+    const matchedSenderEmp = org.employees.find(
+      (e) => e.fullName.toLowerCase() === ctx.effectiveMember.fullName.toLowerCase()
+    );
+
+    org.documents.unshift({
+      id: docId,
+      reference,
+      title: String(title).trim(),
+      category: String(category || 'Échange Collègue').trim(),
+      targetType: 'Interne',
+      counterparty: `${ctx.effectiveMember.fullName} → ${recipient.fullName}`,
+      summaryContent:
+        String(summaryContent || '').trim() ||
+        `Document partagé par ${ctx.effectiveMember.fullName} avec ${recipient.fullName}.`,
+      fileName: safeFileName,
+      status: 'En attente de visa',
+      createdAt: new Date().toISOString().slice(0, 10),
+      employeeId: matchedSenderEmp?.id,
+      employeeMatricule: matchedSenderEmp?.matricule,
+      employeeName: ctx.effectiveMember.fullName,
+      isPeerExchange: true,
+      senderMemberId: ctx.effectiveMember.id,
+      senderName: ctx.effectiveMember.fullName,
+      recipientMemberId: recipient.id,
+      recipientName: recipient.fullName,
+      peerNote: String(summaryContent || '').trim(),
+      attachmentDataUrl:
+        typeof attachmentDataUrl === 'string' && attachmentDataUrl.startsWith('data:')
+          ? attachmentDataUrl.slice(0, 2_000_000)
+          : undefined,
+    });
+
+    appendNotification(org, {
+      title: `Document partagé par ${ctx.effectiveMember.fullName}`,
+      body: `${String(title).trim()} (${reference}) envoyé dans votre espace Échange Collègues.`,
+      category: 'document',
+      recipientMemberId: recipient.id,
+      recipientName: recipient.fullName,
+      actionTarget: 'documents',
+      resourceRef: reference,
+    });
+
+    appendAuditLog(org, {
+      actorName: ctx.effectiveMember.fullName,
+      actorRole: role?.name || 'Collaborateur',
+      serviceName: 'docs-signature-service',
+      action: 'Document échangé entre collègues',
+      resourceRef: `${reference} · ${ctx.effectiveMember.fullName} -> ${recipient.fullName}`,
+    });
+  });
+
+  if (errMsg) return res.status(404).json({ error: errMsg });
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/documents/:id/peer-ack', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+
+  const { id } = req.params;
+  let found = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const doc = org.documents.find((d) => d.id === id);
+    if (!doc) return;
+    found = true;
+    doc.peerAcknowledgedAt = new Date().toISOString().replace('T', ' ').slice(0, 16);
+
+    if (doc.senderMemberId) {
+      appendNotification(org, {
+        title: `Accusé de réception — ${ctx.effectiveMember.fullName}`,
+        body: `Votre collègue a consulté et accusé réception de "${doc.title}" (${doc.reference}).`,
+        category: 'document',
+        recipientMemberId: doc.senderMemberId,
+        recipientName: doc.senderName,
+        actionTarget: 'documents',
+        resourceRef: doc.reference,
+      });
+    }
+  });
+
+  if (!found) return res.status(404).json({ error: 'Document introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.post('/meetings', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const role = ctx.org.roles.find((r) => r.id === ctx.effectiveMember.roleId) || ctx.org.roles[0];
+  const { title, category, date, startTime, endTime, mode, locationOrLink, agenda } = req.body ?? {};
+  if (!title || !date) {
+    return res.status(400).json({ error: 'Titre et date de réunion requis.' });
+  }
+
+  const validCats = ['Direction', 'Équipe RH', 'Terrain MEAL', 'Service Public', 'Point Client'] as const;
+  const validModes = ['Présentiel', 'Visioconférence', 'Hybride'] as const;
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const seq = String(org.meetings!.length + 1).padStart(3, '0');
+    const reference = `REU-2026-${seq}`;
+    const resolvedCat = validCats.includes(category) ? category : 'Équipe RH';
+    const resolvedMode = validModes.includes(mode) ? mode : 'Hybride';
+
+    org.meetings!.unshift({
+      id: `mtg-${Date.now()}`,
+      reference,
+      title: String(title).trim(),
+      category: resolvedCat,
+      date: String(date).slice(0, 10),
+      startTime: String(startTime || '09:30').slice(0, 5),
+      endTime: String(endTime || '10:30').slice(0, 5),
+      mode: resolvedMode,
+      locationOrLink: String(locationOrLink || 'Salle MisainaHUB / Lien Visio').trim(),
+      organizerName: ctx.effectiveMember.fullName,
+      organizerMemberId: ctx.effectiveMember.id,
+      agenda: String(agenda || 'Point d’avancement et coordination équipe').trim(),
+      status: 'Planifiée',
+      rsvps: [
+        {
+          memberId: ctx.effectiveMember.id,
+          memberName: ctx.effectiveMember.fullName,
+          response: resolvedMode === 'Visioconférence' ? 'En ligne' : 'Présent',
+          respondedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
+        },
+      ],
+      createdAt: new Date().toISOString().slice(0, 10),
+    });
+
+    appendNotification(org, {
+      title: `Convocation réunion : ${String(title).trim()}`,
+      body: `Le ${String(date).slice(0, 10)} à ${String(startTime || '09:30').slice(0, 5)} (${resolvedMode}) · ${String(locationOrLink || 'Salle / Visio').trim()}.`,
+      category: 'reunion',
+      actionTarget: 'meetings',
+      resourceRef: reference,
+    });
+
+    appendAuditLog(org, {
+      actorName: ctx.effectiveMember.fullName,
+      actorRole: role?.name || 'Collaborateur',
+      serviceName: 'auth-service',
+      action: 'Réunion planifiée (Mobile & ERP)',
+      resourceRef: `${reference} · ${String(title).trim()}`,
+    });
+  });
+
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/meetings/:id/rsvp', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+
+  const { id } = req.params;
+  const { response, status, pvSummary } = req.body ?? {};
+  let found = false;
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const mtg = org.meetings!.find((m) => m.id === id);
+    if (!mtg) return;
+    found = true;
+
+    if (response === 'Présent' || response === 'En ligne' || response === 'Excusé') {
+      const existing = mtg.rsvps.find((r) => r.memberId === ctx.effectiveMember.id);
+      const stamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
+      if (existing) {
+        existing.response = response;
+        existing.respondedAt = stamp;
+      } else {
+        mtg.rsvps.push({
+          memberId: ctx.effectiveMember.id,
+          memberName: ctx.effectiveMember.fullName,
+          response,
+          respondedAt: stamp,
+        });
+      }
+    }
+
+    if (status === 'Planifiée' || status === 'En cours' || status === 'Terminée') {
+      mtg.status = status;
+    }
+    if (pvSummary !== undefined) {
+      mtg.pvSummary = String(pvSummary).trim() || undefined;
+    }
+  });
+
+  if (!found) return res.status(404).json({ error: 'Réunion introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.get('/notifications', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const all = ctx.org.notifications || [];
+  const filtered = all.filter(
+    (n) => !n.recipientMemberId || n.recipientMemberId === ctx.effectiveMember.id
+  );
+  res.json({ notifications: filtered });
+});
+
+apiGatewayRouter.patch('/notifications/:id/read', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const { id } = req.params;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const notif = org.notifications!.find((n) => n.id === id);
+    if (notif && !notif.readByMemberIds.includes(ctx.effectiveMember.id)) {
+      notif.readByMemberIds.push(ctx.effectiveMember.id);
+    }
+  });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/notifications/read-all', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    for (const notif of org.notifications!) {
+      if (
+        (!notif.recipientMemberId || notif.recipientMemberId === ctx.effectiveMember.id) &&
+        !notif.readByMemberIds.includes(ctx.effectiveMember.id)
+      ) {
+        notif.readByMemberIds.push(ctx.effectiveMember.id);
+      }
+    }
+  });
   res.json(serializeOrgState(nextOrg));
 });
 

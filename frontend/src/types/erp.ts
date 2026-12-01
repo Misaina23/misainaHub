@@ -339,6 +339,45 @@ export interface LeaveRequest {
   daysCount: number;
   reason: string;
   status: 'pending' | 'approved' | 'rejected';
+  interimName?: string;
+  createdAt?: string;
+}
+
+export interface MeetingItem {
+  id: string;
+  reference: string;
+  title: string;
+  category: 'Direction' | 'Équipe RH' | 'Terrain MEAL' | 'Service Public' | 'Point Client';
+  date: string;
+  startTime: string;
+  endTime: string;
+  mode: 'Présentiel' | 'Visioconférence' | 'Hybride';
+  locationOrLink: string;
+  organizerName: string;
+  organizerMemberId?: string;
+  agenda: string;
+  pvSummary?: string;
+  status: 'Planifiée' | 'En cours' | 'Terminée';
+  rsvps: Array<{
+    memberId: string;
+    memberName: string;
+    response: 'Présent' | 'En ligne' | 'Excusé';
+    respondedAt: string;
+  }>;
+  createdAt: string;
+}
+
+export interface MobileNotificationItem {
+  id: string;
+  title: string;
+  body: string;
+  category: 'conge' | 'badge' | 'document' | 'reunion' | 'rh' | 'client';
+  recipientMemberId?: string;
+  recipientName?: string;
+  readByMemberIds: string[];
+  actionTarget?: string;
+  resourceRef?: string;
+  createdAt: string;
 }
 
 export interface InvoiceLineItem {
@@ -661,6 +700,14 @@ export interface DocumentExchangeItem {
   employeeSignedAt?: string;
   employeeSignatureSvgPath?: string;
   employeeVerificationHash?: string;
+  isPeerExchange?: boolean;
+  senderMemberId?: string;
+  senderName?: string;
+  recipientMemberId?: string;
+  recipientName?: string;
+  peerNote?: string;
+  peerAcknowledgedAt?: string;
+  attachmentDataUrl?: string;
 }
 
 export type EntraideDistributionType =
@@ -772,6 +819,8 @@ export interface ErpStatePayload {
   attendanceRecords?: AttendanceRecord[];
   hrContracts?: HrContract[];
   serviceAssets?: ServiceAsset[];
+  meetings?: MeetingItem[];
+  notifications?: MobileNotificationItem[];
   invoices: Invoice[];
   quotes?: SalesQuote[];
   leads: CrmLead[];

@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "MisainaHUB Employé",
+    "slug": "misainahub-employe",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "scheme": "misainahub",
+    "splash": {
+      "backgroundColor": "#fffcf1",
+      "resizeMode": "contain"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "mg.misainahub.employe",
+      "infoPlist": {
+        "NSCameraUsageDescription": "MisainaHUB utilise la caméra pour le scan des badges et QR codes employés au poste de sécurité."
+      }
+    },
+    "android": {
+      "package": "mg.misainahub.employe",
+      "adaptiveIcon": {
+        "backgroundColor": "#fffcf1"
+      },
+      "permissions": [
+        "CAMERA",
+        "POST_NOTIFICATIONS"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Autoriser MisainaHUB Sécurité à scanner les badges et QR codes employés."
+        }
+      ],
+      "expo-secure-store",
+      "expo-notifications"
+    ]
+  }
+}

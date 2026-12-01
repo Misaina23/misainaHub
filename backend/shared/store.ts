@@ -171,6 +171,45 @@ export interface LeaveRequestRecord {
   daysCount: number;
   reason: string;
   status: 'pending' | 'approved' | 'rejected';
+  interimName?: string;
+  createdAt?: string;
+}
+
+export interface MeetingRecord {
+  id: string;
+  reference: string;
+  title: string;
+  category: 'Direction' | 'Équipe RH' | 'Terrain MEAL' | 'Service Public' | 'Point Client';
+  date: string;
+  startTime: string;
+  endTime: string;
+  mode: 'Présentiel' | 'Visioconférence' | 'Hybride';
+  locationOrLink: string;
+  organizerName: string;
+  organizerMemberId?: string;
+  agenda: string;
+  pvSummary?: string;
+  status: 'Planifiée' | 'En cours' | 'Terminée';
+  rsvps: Array<{
+    memberId: string;
+    memberName: string;
+    response: 'Présent' | 'En ligne' | 'Excusé';
+    respondedAt: string;
+  }>;
+  createdAt: string;
+}
+
+export interface MobileNotificationRecord {
+  id: string;
+  title: string;
+  body: string;
+  category: 'conge' | 'badge' | 'document' | 'reunion' | 'rh' | 'client';
+  recipientMemberId?: string;
+  recipientName?: string;
+  readByMemberIds: string[];
+  actionTarget?: string;
+  resourceRef?: string;
+  createdAt: string;
 }
 
 export interface InvoiceLineItem {
@@ -607,6 +646,14 @@ export interface DocumentExchangeRecord {
   employeeSignedAt?: string;
   employeeSignatureSvgPath?: string;
   employeeVerificationHash?: string;
+  isPeerExchange?: boolean;
+  senderMemberId?: string;
+  senderName?: string;
+  recipientMemberId?: string;
+  recipientName?: string;
+  peerNote?: string;
+  peerAcknowledgedAt?: string;
+  attachmentDataUrl?: string;
 }
 
 export type EntraideDistributionType =
@@ -718,6 +765,8 @@ export interface OrganizationWorkspace {
   attendanceRecords?: AttendanceRecord[];
   hrContracts?: HrContractRecord[];
   serviceAssets?: ServiceAssetRecord[];
+  meetings?: MeetingRecord[];
+  notifications?: MobileNotificationRecord[];
   invoices: InvoiceRecord[];
   quotes?: SalesQuoteRecord[];
   leads: CrmLeadRecord[];
@@ -847,6 +896,22 @@ export function buildDefaultRoles(): OrgRoleDefinition[] {
   salesPerms.projets_kanban = { read: true, create: true, update: true, delete: false, approve: false };
   salesPerms.documents_sign = { read: true, create: true, update: true, delete: false, approve: true };
 
+  const employeePerms = createFullPermissions(false);
+  employeePerms.rh_paie = { read: true, create: false, update: false, delete: false, approve: false };
+  employeePerms.conges = { read: true, create: true, update: false, delete: false, approve: false };
+  employeePerms.projets_kanban = { read: true, create: false, update: true, delete: false, approve: false };
+  employeePerms.documents_sign = { read: true, create: true, update: false, delete: false, approve: false };
+  employeePerms.entraide_social = { read: true, create: false, update: false, delete: false, approve: false };
+
+  const securityPerms = createFullPermissions(false);
+  securityPerms.rh_paie = { read: true, create: true, update: false, delete: false, approve: false };
+  securityPerms.documents_sign = { read: true, create: true, update: false, delete: false, approve: false };
+
+  const clientPerms = createFullPermissions(false);
+  clientPerms.ventes_factures = { read: true, create: false, update: false, delete: false, approve: false };
+  clientPerms.projets_kanban = { read: true, create: false, update: false, delete: false, approve: false };
+  clientPerms.documents_sign = { read: true, create: true, update: false, delete: false, approve: false };
+
   return [
     {
       id: 'role-owner',
@@ -875,6 +940,27 @@ export function buildDefaultRoles(): OrgRoleDefinition[] {
       description: 'Pipeline prospects, devis en Ariary, factures clients et suivi projets.',
       isSystem: false,
       permissions: salesPerms,
+    },
+    {
+      id: 'role-employee',
+      name: 'Employé / Collaborateur',
+      description: 'Espace mobile employé : QR Pass oubli badge, congés, paie, échanges collègues & réunions.',
+      isSystem: false,
+      permissions: employeePerms,
+    },
+    {
+      id: 'role-security',
+      name: 'Sécurité / Accueil (Scan Badge & QR)',
+      description: 'Poste de contrôle dédié au scan des badges et QR codes de secours à l’entrée/sortie.',
+      isSystem: false,
+      permissions: securityPerms,
+    },
+    {
+      id: 'role-client',
+      name: 'Client / Partenaire Externe',
+      description: 'Accès restreint aux factures, documents à signer et réunions de suivi.',
+      isSystem: false,
+      permissions: clientPerms,
     },
   ];
 }
@@ -1232,6 +1318,19 @@ export function createOrganizationWorkspace(input: {
     attendanceRecords: [],
     hrContracts: [],
     serviceAssets: [],
+    meetings: [],
+    notifications: [
+      {
+        id: `notif-${Date.now()}`,
+        title: 'Bienvenue sur MisainaHUB Mobile & ERP',
+        body: `Votre espace ${input.companyName.trim()} (${input.structureType}) est prêt : QR Pass employé, scan sécurité, congés et réunions activés.`,
+        category: 'rh',
+        readByMemberIds: [],
+        actionTarget: 'home',
+        resourceRef: input.companyName.trim(),
+        createdAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
+      },
+    ],
     invoices: [],
     quotes: [],
     leads: [],
@@ -1344,6 +1443,35 @@ export function ensureHrCollections(org: OrganizationWorkspace): void {
   if (!Array.isArray(org.bigDataDatasets)) {
     org.bigDataDatasets = [];
   }
+  if (!Array.isArray(org.meetings)) {
+    org.meetings = [];
+  }
+  if (!Array.isArray(org.notifications)) {
+    org.notifications = [];
+  }
+}
+
+export function appendNotification(
+  org: OrganizationWorkspace,
+  entry: Omit<MobileNotificationRecord, 'id' | 'createdAt' | 'readByMemberIds'>
+): void {
+  ensureHrCollections(org);
+  org.notifications!.unshift({
+    id: `notif-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+    createdAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
+    readByMemberIds: [],
+    ...entry,
+  });
+  org.notifications = org.notifications!.slice(0, 120);
+}
+
+export function computeDailyQrSignature(orgId: string, identifier: string, dateStr: string): string {
+  return crypto
+    .createHmac('sha256', `mhub-qr-pass-v1:${orgId}`)
+    .update(`${identifier}:${dateStr}`)
+    .digest('hex')
+    .slice(0, 8)
+    .toUpperCase();
 }
 
 export function appendStockMovement(
