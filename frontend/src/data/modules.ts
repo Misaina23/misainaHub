@@ -52,8 +52,8 @@ export const SELECTABLE_ERP_MODULES: SelectableErpModule[] = [
   },
   {
     key: 'entraide',
-    label: 'Entraide (Formations & Dons)',
-    description: 'Formations gratuites ou payantes liées à la finance et suivi des distributions.',
+    label: 'Formations & Dons / Entraide',
+    description: 'Formations et dons/dotations RSE, secteur public ou ONG liés aux projets, MEAL et Finance.',
     microservice: 'entraide-service',
   },
 ];
@@ -62,14 +62,25 @@ export type StructureType =
   | 'PME'
   | 'Grande entreprise'
   | 'Startup'
+  | 'Établissement public'
   | 'Indépendant'
   | 'ONG'
   | 'Association';
 
 export const DEFAULT_MODULES_FOR_STRUCTURE: Record<StructureType, ErpModuleKey[]> = {
-  PME: ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata', 'documents'],
-  'Grande entreprise': ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata', 'documents'],
+  PME: ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata', 'documents', 'entraide'],
+  'Grande entreprise': [
+    'hr',
+    'sales',
+    'inventory',
+    'projects',
+    'finance',
+    'bigdata',
+    'documents',
+    'entraide',
+  ],
   Startup: ['hr', 'sales', 'projects', 'finance', 'bigdata', 'documents'],
+  'Établissement public': ['hr', 'inventory', 'projects', 'finance', 'bigdata', 'documents', 'entraide'],
   ONG: ['hr', 'projects', 'finance', 'bigdata', 'documents', 'entraide'],
   Association: ['hr', 'projects', 'finance', 'documents', 'entraide'],
   Indépendant: ['sales', 'projects', 'finance', 'documents'],

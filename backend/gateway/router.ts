@@ -3,20 +3,32 @@ import { calculateMadagascarPayroll } from '../shared/taxEngine.ts';
 import {
   ALL_ERP_MODULES,
   appendAuditLog,
+  appendStockMovement,
   authenticateMemberByEmail,
   computeBigDataReport,
   createFullPermissions,
   createOrganizationWorkspace,
+  DEFAULT_ATTENDANCE_RULE,
+  ensureHrCollections,
   type ErpModuleKey,
+  type ExpenseCategory,
+  type FundingType,
   generateAutoSignatureSvg,
   hashPassword,
+  type HrContractType,
+  type InvoiceLineItem,
+  type InvoiceRecord,
   isEmailAlreadyRegistered,
+  type LegalContractKind,
+  type LegalContractRecord,
   type OrganizationWorkspace,
   type OrgMemberRecord,
   type PermissionAction,
   type PermissionResource,
+  recomputeAttendanceForDate,
   resolveSessionToken,
   revokeSessionToken,
+  type SalesQuoteRecord,
   updateOrganization,
 } from '../shared/store.ts';
 
@@ -115,8 +127,17 @@ function serializeOrgState(org: OrganizationWorkspace) {
 
   return {
     ...org,
+    attendanceRule: org.attendanceRule || DEFAULT_ATTENDANCE_RULE,
+    attendanceEvents: org.attendanceEvents || [],
+    attendanceRecords: org.attendanceRecords || [],
+    hrContracts: org.hrContracts || [],
+    serviceAssets: org.serviceAssets || [],
+    stockMovements: org.stockMovements || [],
     mealIndicators: org.mealIndicators || [],
     mealLogs: org.mealLogs || [],
+    fundingSources: org.fundingSources || [],
+    financeExpenses: org.financeExpenses || [],
+    quotes: org.quotes || [],
     members: safeMembers,
     payrollByEmployee,
   };
@@ -407,43 +428,88 @@ apiGatewayRouter.patch('/rbac/members/:id', (req, res) => {
   res.json(serializeOrgState(nextOrg));
 });
 
-// 8. HR Service — Add Employee
+// 8. HR Service — Add Employee (+ initial HR contract)
 apiGatewayRouter.post('/hr/employees', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
   const access = checkAccess(ctx, 'rh_paie', 'create', 'hr');
   if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
 
-  const { fullName, department, jobTitle, contractType, grossSalaryMga, dependents } = req.body ?? {};
+  const {
+    fullName,
+    department,
+    jobTitle,
+    contractType,
+    grossSalaryMga,
+    dependents,
+    startDate,
+    endDate,
+    trialPeriodDays,
+    publicEquivalentGrade,
+  } = req.body ?? {};
   if (!fullName || !department || !jobTitle) {
     return res.status(400).json({ error: 'Nom complet, département et poste requis.' });
   }
   const salary = Math.max(250_000, Number(grossSalaryMga || 800_000));
   const deps = Math.max(0, Number(dependents || 0));
+  const validContracts: HrContractType[] = [
+    'CDI',
+    'CDD',
+    'Stagiaire',
+    'Stage',
+    'Fonctionnaire',
+    'Agent public (ECD/EFA)',
+    'Consultant',
+  ];
+  const resolvedContract: HrContractType = validContracts.includes(contractType) ? contractType : 'CDI';
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
     const num = org.employees.length + 1;
     const matricule = `MH-${String(num).padStart(3, '0')}`;
+    const empId = `emp-${Date.now()}`;
+    const hireDate = String(startDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const cleanName = String(fullName).trim();
+
     org.employees.unshift({
-      id: `emp-${Date.now()}`,
+      id: empId,
       matricule,
-      fullName: String(fullName).trim(),
+      fullName: cleanName,
       department: String(department).trim(),
       jobTitle: String(jobTitle).trim(),
-      contractType: contractType || 'CDI',
+      contractType: resolvedContract,
       grossSalaryMga: salary,
       dependents: deps,
       cnapsNumber: `CNAPS-MG-${Math.floor(10000 + Math.random() * 89999)}`,
       ostieNumber: `OSTIE-${Math.floor(10000 + Math.random() * 89999)}`,
-      hireDate: new Date().toISOString().slice(0, 10),
+      hireDate,
       status: 'active',
     });
+
+    const ctrSeq = String((org.hrContracts?.length || 0) + 1).padStart(3, '0');
+    const trialDays = Math.max(0, Number(trialPeriodDays ?? (resolvedContract === 'Stagiaire' ? 0 : 90)));
+    org.hrContracts!.unshift({
+      id: `ctr-${Date.now()}`,
+      reference: `CTR-2026-${ctrSeq}`,
+      employeeId: empId,
+      employeeMatricule: matricule,
+      employeeName: cleanName,
+      contractType: resolvedContract,
+      publicEquivalentGrade: publicEquivalentGrade ? String(publicEquivalentGrade).trim() : undefined,
+      startDate: hireDate,
+      endDate: endDate ? String(endDate).slice(0, 10) : undefined,
+      trialPeriodDays: trialDays,
+      status: trialDays > 0 && resolvedContract !== 'Fonctionnaire' ? 'Période d’essai' : 'Actif',
+      renewalCount: 0,
+      updatedAt: new Date().toISOString().slice(0, 10),
+    });
+
     appendAuditLog(org, {
       actorName: access.actorName,
       actorRole: access.actorRole,
       serviceName: 'hr-payroll-service',
-      action: 'Nouveau dossier employé créé',
-      resourceRef: `${matricule} · ${fullName}`,
+      action: 'Nouveau dossier employé & contrat créé',
+      resourceRef: `${matricule} · ${cleanName} (${resolvedContract})`,
     });
   });
 
@@ -483,33 +549,712 @@ apiGatewayRouter.patch('/hr/leaves/:id', (req, res) => {
   res.json(serializeOrgState(nextOrg));
 });
 
-// 10. Sales & CRM Service — Create Ariary Invoice
+// 9b. HR Service — Attendance (Pointage inspired by Misaina23/pointage, employee-level)
+apiGatewayRouter.patch('/hr/attendance/rule', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'rh_paie', 'update', 'hr');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { scheduleStart, scheduleEnd, toleranceMinutes, date } = req.body ?? {};
+  const startStr = /^\d{2}:\d{2}$/.test(String(scheduleStart || '')) ? String(scheduleStart) : '08:00';
+  const endStr = /^\d{2}:\d{2}$/.test(String(scheduleEnd || '')) ? String(scheduleEnd) : '17:00';
+  const tolerance = Math.min(120, Math.max(0, Number(toleranceMinutes ?? 15)));
+  const targetDate = String(date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    org.attendanceRule = {
+      scheduleStart: startStr,
+      scheduleEnd: endStr,
+      toleranceMinutes: tolerance,
+    };
+    recomputeAttendanceForDate(org, targetDate);
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'hr-payroll-service',
+      action: 'Règle horaire de pointage mise à jour',
+      resourceRef: `${startStr}–${endStr} · tolérance ${tolerance} min`,
+    });
+  });
+
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.post('/hr/attendance/scan', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'rh_paie', 'create', 'hr');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { employeeId, badgeOrMatricule, eventType, date, time, source } = req.body ?? {};
+  const targetDate = String(date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const nowTime = new Date().toTimeString().slice(0, 5);
+  const targetTime = /^\d{2}:\d{2}$/.test(String(time || '')) ? String(time) : nowTime;
+
+  let lookupError: string | null = null;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const needle = String(badgeOrMatricule || '').trim().toLowerCase();
+    const emp =
+      org.employees.find((e) => e.id === employeeId) ||
+      org.employees.find(
+        (e) =>
+          needle.length > 0 &&
+          (e.matricule.toLowerCase() === needle || e.fullName.toLowerCase() === needle)
+      );
+
+    if (!emp) {
+      lookupError = 'Employé ou matricule introuvable dans cet espace.';
+      return;
+    }
+    if (emp.status === 'inactive') {
+      lookupError = `Le dossier de ${emp.fullName} est inactif (contrat clôturé).`;
+      return;
+    }
+
+    let resolvedType: 'entry' | 'exit';
+    if (eventType === 'entry' || eventType === 'exit') {
+      resolvedType = eventType;
+    } else {
+      const todayEmpEvents = (org.attendanceEvents || [])
+        .filter((ev) => ev.employeeId === emp.id && ev.date === targetDate)
+        .sort((a, b) => a.time.localeCompare(b.time));
+      const last = todayEmpEvents[todayEmpEvents.length - 1];
+      resolvedType = last && last.eventType === 'entry' ? 'exit' : 'entry';
+    }
+
+    org.attendanceEvents!.unshift({
+      id: `att-evt-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      employeeId: emp.id,
+      employeeMatricule: emp.matricule,
+      employeeName: emp.fullName,
+      eventType: resolvedType,
+      date: targetDate,
+      time: targetTime,
+      occurredAt: `${targetDate}T${targetTime}:00`,
+      recordedBy: access.actorName,
+      source: source === 'Badge / Matricule' ? 'Badge / Matricule' : 'Manuel',
+    });
+    org.attendanceEvents = org.attendanceEvents!.slice(0, 1000);
+
+    recomputeAttendanceForDate(org, targetDate);
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'hr-payroll-service',
+      action: resolvedType === 'entry' ? 'Pointage Entrée enregistré' : 'Pointage Sortie enregistré',
+      resourceRef: `${emp.matricule} · ${emp.fullName} (${targetDate} ${targetTime})`,
+    });
+  });
+
+  if (lookupError) return res.status(404).json({ error: lookupError });
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.post('/hr/attendance/recompute', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'rh_paie', 'update', 'hr');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const targetDate = String(req.body?.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  let processed = 0;
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    processed = recomputeAttendanceForDate(org, targetDate);
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'hr-payroll-service',
+      action: 'Recalcul des présences du jour',
+      resourceRef: `${targetDate} · ${processed} dossier(s)`,
+    });
+  });
+
+  res.json(serializeOrgState(nextOrg));
+});
+
+// 9c. HR Service — Contracts Lifecycle (Stagiaire, CDD, CDI, Fonctionnaire, Agent public)
+apiGatewayRouter.post('/hr/contracts', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'rh_paie', 'create', 'hr');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const {
+    employeeId,
+    contractType,
+    publicEquivalentGrade,
+    startDate,
+    endDate,
+    trialPeriodDays,
+    status,
+    notes,
+  } = req.body ?? {};
+
+  if (!employeeId || !contractType) {
+    return res.status(400).json({ error: 'Employé et type de contrat requis.' });
+  }
+
+  let notFound = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const emp = org.employees.find((e) => e.id === employeeId);
+    if (!emp) {
+      notFound = true;
+      return;
+    }
+
+    const validTypes: HrContractType[] = [
+      'CDI',
+      'CDD',
+      'Stagiaire',
+      'Stage',
+      'Fonctionnaire',
+      'Agent public (ECD/EFA)',
+      'Consultant',
+    ];
+    const resolvedType: HrContractType = validTypes.includes(contractType) ? contractType : 'CDI';
+    emp.contractType = resolvedType;
+    emp.status = 'active';
+
+    const seq = String((org.hrContracts?.length || 0) + 1).padStart(3, '0');
+    const reference = `CTR-2026-${seq}`;
+    const today = new Date().toISOString().slice(0, 10);
+
+    org.hrContracts!.unshift({
+      id: `ctr-${Date.now()}`,
+      reference,
+      employeeId: emp.id,
+      employeeMatricule: emp.matricule,
+      employeeName: emp.fullName,
+      contractType: resolvedType,
+      publicEquivalentGrade: publicEquivalentGrade ? String(publicEquivalentGrade).trim() : undefined,
+      startDate: String(startDate || today).slice(0, 10),
+      endDate: endDate ? String(endDate).slice(0, 10) : undefined,
+      trialPeriodDays: Math.max(0, Number(trialPeriodDays ?? 0)),
+      status:
+        status === 'Période d’essai' || status === 'En passation' || status === 'Rupture / Clôturé'
+          ? status
+          : 'Actif',
+      renewalCount: 0,
+      notes: notes ? String(notes).trim() : undefined,
+      updatedAt: today,
+    });
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'hr-payroll-service',
+      action: 'Contrat RH créé',
+      resourceRef: `${reference} · ${emp.fullName} (${resolvedType})`,
+    });
+  });
+
+  if (notFound) return res.status(404).json({ error: 'Employé introuvable.' });
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/hr/contracts/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'rh_paie', 'update', 'hr');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { id } = req.params;
+  const { action, status, endDate, terminationReason, terminationDate, handoverToEmployeeId, notes } =
+    req.body ?? {};
+
+  let found = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const ctr = org.hrContracts!.find((c) => c.id === id);
+    if (!ctr) return;
+    found = true;
+
+    const today = new Date().toISOString().slice(0, 10);
+    const emp = org.employees.find((e) => e.id === ctr.employeeId);
+
+    if (action === 'renew') {
+      ctr.renewalCount += 1;
+      ctr.status = 'Actif';
+      if (endDate) ctr.endDate = String(endDate).slice(0, 10);
+      ctr.terminationReason = undefined;
+      ctr.terminationDate = undefined;
+      if (emp) emp.status = 'active';
+      ctr.updatedAt = today;
+      appendAuditLog(org, {
+        actorName: access.actorName,
+        actorRole: access.actorRole,
+        serviceName: 'hr-payroll-service',
+        action: `Contrat renouvelé (#${ctr.renewalCount})`,
+        resourceRef: `${ctr.reference} · ${ctr.employeeName}`,
+      });
+      return;
+    }
+
+    if (
+      status === 'Actif' ||
+      status === 'Période d’essai' ||
+      status === 'En passation' ||
+      status === 'Rupture / Clôturé'
+    ) {
+      ctr.status = status;
+    }
+    if (endDate !== undefined) {
+      ctr.endDate = endDate ? String(endDate).slice(0, 10) : undefined;
+    }
+    if (terminationReason !== undefined) {
+      ctr.terminationReason = String(terminationReason).trim() || undefined;
+    }
+    if (terminationDate !== undefined) {
+      ctr.terminationDate = terminationDate ? String(terminationDate).slice(0, 10) : today;
+    }
+    if (handoverToEmployeeId) {
+      const replacement = org.employees.find((e) => e.id === handoverToEmployeeId);
+      if (replacement) {
+        ctr.handoverToEmployeeId = replacement.id;
+        ctr.handoverToEmployeeName = replacement.fullName;
+      }
+    }
+    if (notes !== undefined) {
+      ctr.notes = String(notes).trim() || undefined;
+    }
+    ctr.updatedAt = today;
+
+    if (ctr.status === 'Rupture / Clôturé' && emp) {
+      emp.status = 'inactive';
+      if (!ctr.terminationDate) ctr.terminationDate = today;
+    } else if ((ctr.status === 'Actif' || ctr.status === 'Période d’essai') && emp) {
+      emp.status = 'active';
+    }
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'hr-payroll-service',
+      action: `Contrat RH mis à jour (${ctr.status})`,
+      resourceRef: `${ctr.reference} · ${ctr.employeeName}${ctr.terminationReason ? ` · ${ctr.terminationReason}` : ''}`,
+    });
+  });
+
+  if (!found) return res.status(404).json({ error: 'Contrat RH introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+// 9d. HR Service — Autonomous Service Equipment & Handover (Matériel de service)
+apiGatewayRouter.post('/hr/assets', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'rh_paie', 'create', 'hr');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const {
+    name,
+    category,
+    serialOrPlate,
+    condition,
+    returnPolicy,
+    assignedEmployeeId,
+    linkedInventorySku,
+    decrementInventory,
+    notes,
+  } = req.body ?? {};
+
+  if (!name) {
+    return res.status(400).json({ error: 'Désignation du matériel de service requise.' });
+  }
+
+  const validCategories = [
+    'Ordinateur / IT',
+    'Moto / Véhicule',
+    'Smartphone / Téléphonie',
+    'Badge / Clés',
+    'Accessoire / Équipement',
+  ] as const;
+  const validConditions = ['Neuf', 'Bon', 'Usagé', 'À réparer'] as const;
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const seq = String((org.serviceAssets?.length || 0) + 1).padStart(3, '0');
+    const assetCode = `MAT-2026-${seq}`;
+    const today = new Date().toISOString().slice(0, 10);
+    const holder = assignedEmployeeId
+      ? org.employees.find((e) => e.id === assignedEmployeeId)
+      : undefined;
+
+    const resolvedPolicy = returnPolicy === 'Non restituable' ? 'Non restituable' : 'À rendre';
+    const resolvedCategory = validCategories.includes(category) ? category : 'Ordinateur / IT';
+    const resolvedCondition = validConditions.includes(condition) ? condition : 'Bon';
+
+    let cleanSku: string | undefined;
+    if (linkedInventorySku && org.enabledModules.includes('inventory')) {
+      const invItem = org.inventory.find(
+        (i) => i.sku.toLowerCase() === String(linkedInventorySku).trim().toLowerCase()
+      );
+      if (invItem) {
+        cleanSku = invItem.sku;
+        if (decrementInventory && invItem.quantityOnHand > 0) {
+          invItem.quantityOnHand -= 1;
+          appendStockMovement(org, {
+            inventoryItemId: invItem.id,
+            sku: invItem.sku,
+            itemName: invItem.name,
+            type: 'Dotation RH',
+            quantityDelta: -1,
+            balanceAfter: invItem.quantityOnHand,
+            reference: assetCode,
+            actorName: access.actorName,
+          });
+        }
+      }
+    }
+
+    const history = [
+      {
+        date: today,
+        action: holder ? `Enregistré & attribué à ${holder.fullName}` : 'Enregistré au parc de service RH',
+        actor: access.actorName,
+        note: cleanSku ? `Lien stock optionnel: ${cleanSku}` : undefined,
+      },
+    ];
+
+    org.serviceAssets!.unshift({
+      id: `ast-${Date.now()}`,
+      assetCode,
+      name: String(name).trim(),
+      category: resolvedCategory,
+      serialOrPlate: serialOrPlate ? String(serialOrPlate).trim() : undefined,
+      condition: resolvedCondition,
+      returnPolicy: resolvedPolicy,
+      status: holder ? 'Attribué' : 'Disponible',
+      assignedEmployeeId: holder?.id,
+      assignedEmployeeName: holder?.fullName,
+      assignedEmployeeMatricule: holder?.matricule,
+      assignedAt: holder ? today : undefined,
+      linkedInventorySku: cleanSku,
+      notes: notes ? String(notes).trim() : undefined,
+      history,
+    });
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'hr-payroll-service',
+      action: holder ? 'Matériel de service attribué' : 'Matériel de service ajouté',
+      resourceRef: `${assetCode} · ${String(name).trim()} (${resolvedPolicy})${holder ? ` -> ${holder.fullName}` : ''}`,
+    });
+  });
+
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/hr/assets/:id/assign', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'rh_paie', 'update', 'hr');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { id } = req.params;
+  const { employeeId, isHandover, condition, note } = req.body ?? {};
+  if (!employeeId) {
+    return res.status(400).json({ error: 'Collaborateur destinataire requis.' });
+  }
+
+  let errMsg: string | null = null;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const asset = org.serviceAssets!.find((a) => a.id === id);
+    const targetEmp = org.employees.find((e) => e.id === employeeId);
+    if (!asset) {
+      errMsg = 'Matériel introuvable.';
+      return;
+    }
+    if (!targetEmp) {
+      errMsg = 'Collaborateur destinataire introuvable.';
+      return;
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const previousHolder = asset.assignedEmployeeName;
+
+    asset.assignedEmployeeId = targetEmp.id;
+    asset.assignedEmployeeName = targetEmp.fullName;
+    asset.assignedEmployeeMatricule = targetEmp.matricule;
+    asset.assignedAt = today;
+    asset.returnedAt = undefined;
+    asset.status = 'Attribué';
+    if (
+      condition === 'Neuf' ||
+      condition === 'Bon' ||
+      condition === 'Usagé' ||
+      condition === 'À réparer'
+    ) {
+      asset.condition = condition;
+    }
+
+    const actionLabel =
+      isHandover && previousHolder
+        ? `Passation de ${previousHolder} vers ${targetEmp.fullName}`
+        : `Attribué à ${targetEmp.fullName}`;
+
+    asset.history.unshift({
+      date: today,
+      action: actionLabel,
+      actor: access.actorName,
+      note: note ? String(note).trim() : undefined,
+    });
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'hr-payroll-service',
+      action: isHandover ? 'Passation de matériel de service' : 'Attribution de matériel de service',
+      resourceRef: `${asset.assetCode} · ${asset.name} -> ${targetEmp.fullName}`,
+    });
+  });
+
+  if (errMsg) return res.status(404).json({ error: errMsg });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/hr/assets/:id/return', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'rh_paie', 'update', 'hr');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { id } = req.params;
+  const { condition, note, restockInventory } = req.body ?? {};
+  let found = false;
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const asset = org.serviceAssets!.find((a) => a.id === id);
+    if (!asset) return;
+    found = true;
+
+    const today = new Date().toISOString().slice(0, 10);
+    const prevHolder = asset.assignedEmployeeName || 'Collaborateur';
+
+    if (
+      condition === 'Neuf' ||
+      condition === 'Bon' ||
+      condition === 'Usagé' ||
+      condition === 'À réparer'
+    ) {
+      asset.condition = condition;
+    }
+
+    const isNonReturnable = asset.returnPolicy === 'Non restituable';
+    asset.status = isNonReturnable ? 'Clôturé (non restituable)' : 'Disponible';
+    asset.returnedAt = today;
+    asset.assignedEmployeeId = undefined;
+    asset.assignedEmployeeName = undefined;
+    asset.assignedEmployeeMatricule = undefined;
+
+    if (!isNonReturnable && restockInventory && asset.linkedInventorySku && org.enabledModules.includes('inventory')) {
+      const invItem = org.inventory.find(
+        (i) => i.sku.toLowerCase() === asset.linkedInventorySku!.toLowerCase()
+      );
+      if (invItem) {
+        invItem.quantityOnHand += 1;
+        appendStockMovement(org, {
+          inventoryItemId: invItem.id,
+          sku: invItem.sku,
+          itemName: invItem.name,
+          type: 'Retour RH',
+          quantityDelta: 1,
+          balanceAfter: invItem.quantityOnHand,
+          reference: asset.assetCode,
+          actorName: access.actorName,
+        });
+      }
+    }
+
+    asset.history.unshift({
+      date: today,
+      action: isNonReturnable
+        ? `Clôturé comme non restituable (${prevHolder})`
+        : `Restitué par ${prevHolder} -> disponible au parc RH`,
+      actor: access.actorName,
+      note: note ? String(note).trim() : undefined,
+    });
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'hr-payroll-service',
+      action: isNonReturnable ? 'Dotation non restituable clôturée' : 'Matériel de service restitué',
+      resourceRef: `${asset.assetCode} · ${asset.name} (${prevHolder})`,
+    });
+  });
+
+  if (!found) return res.status(404).json({ error: 'Matériel introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+// 10. Sales & CRM Service — Shared helpers for stock resolution, invoice creation, quotes, and document exchange
+function resolveStockLines(
+  org: OrganizationWorkspace,
+  rawItems: Array<{ inventoryItemId?: unknown; quantity?: unknown }>,
+  deductStock: boolean,
+  movementRef: string,
+  actorName: string
+): { items?: InvoiceLineItem[]; error?: string } {
+  if (rawItems.length === 0) return {};
+
+  const requestedByItem = new Map<string, number>();
+  for (const line of rawItems) {
+    const itemId = String(line?.inventoryItemId || '').trim();
+    const qty = Math.floor(Number(line?.quantity || 0));
+    if (!itemId || !Number.isFinite(qty) || qty <= 0) {
+      return { error: 'Ligne article invalide (article et quantité >= 1 requis).' };
+    }
+    requestedByItem.set(itemId, (requestedByItem.get(itemId) || 0) + qty);
+  }
+
+  const resolved: InvoiceLineItem[] = [];
+  for (const [itemId, qty] of requestedByItem.entries()) {
+    const invItem = org.inventory.find((i) => i.id === itemId);
+    if (!invItem) {
+      return { error: 'Article de stock introuvable dans cet espace.' };
+    }
+    if (invItem.quantityOnHand < qty) {
+      return {
+        error: `Stock insuffisant pour ${invItem.name} (${invItem.sku}) : ${invItem.quantityOnHand} disponible(s), ${qty} demandé(s).`,
+      };
+    }
+    resolved.push({
+      inventoryItemId: invItem.id,
+      sku: invItem.sku,
+      name: invItem.name,
+      quantity: qty,
+      unitPriceMga: invItem.unitPriceMga,
+      lineTotalMga: Math.round(qty * invItem.unitPriceMga),
+    });
+  }
+
+  if (deductStock) {
+    for (const line of resolved) {
+      const invItem = org.inventory.find((i) => i.id === line.inventoryItemId)!;
+      invItem.quantityOnHand -= line.quantity;
+      appendStockMovement(org, {
+        inventoryItemId: invItem.id,
+        sku: invItem.sku,
+        itemName: invItem.name,
+        type: 'Sortie Vente',
+        quantityDelta: -line.quantity,
+        balanceAfter: invItem.quantityOnHand,
+        reference: movementRef,
+        actorName,
+      });
+    }
+  }
+
+  return { items: resolved };
+}
+
+function linkSalesDocToDocuments(
+  org: OrganizationWorkspace,
+  kind: 'Facture' | 'Devis / Proforma',
+  refNumber: string,
+  clientName: string,
+  clientNif: string,
+  totalTtcMga: number,
+  items?: InvoiceLineItem[]
+): { docId?: string; docRef?: string } {
+  if (!org.enabledModules.includes('documents')) return {};
+  const seq = 100 + org.documents.length + 1;
+  const ref = `VISA-VTE-2026-0${seq}`;
+  const docId = `doc-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+  const linesSummary =
+    items && items.length > 0
+      ? ` · Articles : ${items.map((i) => `${i.quantity}x ${i.sku}`).join(', ')}`
+      : '';
+  org.documents.unshift({
+    id: docId,
+    reference: ref,
+    title: `${kind} ${refNumber} — ${clientName}`,
+    category: kind === 'Facture' ? 'Facture Ariary' : 'Devis / Proforma',
+    targetType: 'Client',
+    counterparty: clientName,
+    summaryContent: `${kind} ${refNumber} · NIF ${clientNif} · Total TTC ${totalTtcMga.toLocaleString('fr-FR')} Ar${linesSummary}`,
+    fileName: `${refNumber.toLowerCase()}.html`,
+    status: 'En attente de visa',
+    createdAt: new Date().toISOString().slice(0, 10),
+  });
+  return { docId, docRef: ref };
+}
+
 apiGatewayRouter.post('/sales/invoices', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
   const access = checkAccess(ctx, 'ventes_factures', 'create', 'sales');
   if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
 
-  const { clientName, clientNif, subtotalHtMga, paymentMethod } = req.body ?? {};
-  const ht = Number(subtotalHtMga || 0);
-  if (!clientName || !Number.isFinite(ht) || ht <= 0) {
-    return res.status(400).json({ error: 'Client et montant HT requis.' });
+  const {
+    clientName,
+    clientNif,
+    subtotalHtMga,
+    discountPercent,
+    paymentMethod,
+    items,
+    projectName,
+    notes,
+    sendToDocuments,
+  } = req.body ?? {};
+  if (!clientName) {
+    return res.status(400).json({ error: 'Nom du client requis.' });
   }
-  const tva = Math.round(ht * 0.2);
-  const ttc = ht + tva;
 
+  const rawItems = Array.isArray(items) ? items : [];
+  const hasStockItems = rawItems.length > 0;
+  const discount = Math.max(0, Math.min(90, Number(discountPercent || 0)));
+
+  if (!hasStockItems) {
+    const manualHt = Number(subtotalHtMga || 0);
+    if (!Number.isFinite(manualHt) || manualHt <= 0) {
+      return res.status(400).json({ error: 'Client et montant HT (ou articles du stock) requis.' });
+    }
+  }
+
+  let validationError: string | null = null;
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
     const seq = 100 + org.invoices.length + 1;
     const invoiceNumber = `FAC-2026-0${seq}`;
     const issuedAt = new Date().toISOString().slice(0, 10);
     const dueDate = new Date(Date.now() + 15 * 86400_000).toISOString().slice(0, 10);
 
-    org.invoices.unshift({
+    let resolvedItems: InvoiceLineItem[] | undefined;
+    let grossHt = Math.round(Number(subtotalHtMga || 0));
+
+    if (hasStockItems) {
+      const stockResult = resolveStockLines(org, rawItems, true, invoiceNumber, access.actorName);
+      if (stockResult.error) {
+        validationError = stockResult.error;
+        return;
+      }
+      resolvedItems = stockResult.items;
+      grossHt = (resolvedItems || []).reduce((acc, l) => acc + l.lineTotalMga, 0);
+    }
+
+    const netHt = discount > 0 ? Math.round(grossHt * (1 - discount / 100)) : grossHt;
+    const tva = Math.round(netHt * 0.2);
+    const ttc = netHt + tva;
+
+    const cleanProject = projectName ? String(projectName).trim() : '';
+    const newInvoice: InvoiceRecord = {
       id: `inv-${Date.now()}`,
       invoiceNumber,
       clientName: String(clientName).trim(),
       clientNif: String(clientNif || '3000000000').trim(),
-      subtotalHtMga: Math.round(ht),
+      discountPercent: discount > 0 ? discount : undefined,
+      subtotalHtMga: netHt,
       tvaMga: tva,
       totalTtcMga: ttc,
       paymentMethod: paymentMethod || 'MVola',
@@ -517,21 +1262,46 @@ apiGatewayRouter.post('/sales/invoices', (req, res) => {
       status: 'pending',
       issuedAt,
       dueAt: dueDate,
-    });
+      items: resolvedItems,
+      stockDeducted: Boolean(resolvedItems && resolvedItems.length > 0),
+      projectName: cleanProject || undefined,
+      notes: notes ? String(notes).trim() : undefined,
+    };
+
+    if (sendToDocuments) {
+      const linked = linkSalesDocToDocuments(
+        org,
+        'Facture',
+        invoiceNumber,
+        newInvoice.clientName,
+        newInvoice.clientNif,
+        ttc,
+        resolvedItems
+      );
+      newInvoice.linkedDocumentId = linked.docId;
+      newInvoice.linkedDocumentRef = linked.docRef;
+    }
+
+    org.invoices.unshift(newInvoice);
 
     appendAuditLog(org, {
       actorName: access.actorName,
       actorRole: access.actorRole,
       serviceName: 'sales-crm-service',
-      action: 'Facture Ariary émise',
-      resourceRef: `${invoiceNumber} · ${clientName}`,
+      action: resolvedItems ? 'Facture Ariary émise (Stock déduit)' : 'Facture Ariary émise',
+      resourceRef: resolvedItems
+        ? `${invoiceNumber} · ${clientName} · ${resolvedItems.length} réf. stock`
+        : `${invoiceNumber} · ${clientName}`,
     });
   });
 
+  if (validationError) {
+    return res.status(400).json({ error: validationError });
+  }
   res.status(201).json(serializeOrgState(nextOrg));
 });
 
-// 11. Sales Service — Record Payment
+// 11. Sales Service — Record Payment, Cancel Invoice (with Stock Return), Send to Documents
 apiGatewayRouter.patch('/sales/invoices/:id/pay', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
@@ -539,26 +1309,140 @@ apiGatewayRouter.patch('/sales/invoices/:id/pay', (req, res) => {
   if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
 
   const { id } = req.params;
-  const { paymentMethod } = req.body ?? {};
+  const { paymentMethod, paymentReference, projectName } = req.body ?? {};
+  let found = false;
+  let errorMsg: string | null = null;
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const inv = org.invoices.find((i) => i.id === id);
+    if (!inv) return;
+    found = true;
+    if (inv.status === 'cancelled') {
+      errorMsg = 'Impossible d’encaisser une facture annulée.';
+      return;
+    }
+    const method = paymentMethod || inv.paymentMethod;
+    const prefix =
+      method === 'MVola'
+        ? 'MV'
+        : method === 'Orange Money'
+          ? 'OM'
+          : method === 'Airtel Money'
+            ? 'AM'
+            : method === 'Espèces'
+              ? 'ESP'
+              : 'VIR';
+    const customRef = typeof paymentReference === 'string' ? paymentReference.trim().slice(0, 64) : '';
+    inv.paymentMethod = method;
+    inv.status = 'paid';
+    if (projectName !== undefined) {
+      inv.projectName = String(projectName).trim() || undefined;
+    }
+    inv.paymentReference =
+      customRef || `${prefix}-${Math.floor(1000000 + Math.random() * 8999999)}`;
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'sales-crm-service',
+      action: `Paiement ${method} encaissé`,
+      resourceRef: `${inv.invoiceNumber} · ${inv.paymentReference}`,
+    });
+  });
+
+  if (!found) return res.status(404).json({ error: 'Facture introuvable.' });
+  if (errorMsg) return res.status(400).json({ error: errorMsg });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/sales/invoices/:id/cancel', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'update', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { id } = req.params;
+  let found = false;
+  let errorMsg: string | null = null;
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const inv = org.invoices.find((i) => i.id === id);
+    if (!inv) return;
+    found = true;
+    if (inv.status === 'cancelled') {
+      errorMsg = 'Cette facture est déjà annulée.';
+      return;
+    }
+
+    if (inv.stockDeducted && inv.items && inv.items.length > 0) {
+      for (const line of inv.items) {
+        const invItem = org.inventory.find((item) => item.id === line.inventoryItemId);
+        if (invItem) {
+          invItem.quantityOnHand += line.quantity;
+          appendStockMovement(org, {
+            inventoryItemId: invItem.id,
+            sku: invItem.sku,
+            itemName: invItem.name,
+            type: 'Retour Vente',
+            quantityDelta: line.quantity,
+            balanceAfter: invItem.quantityOnHand,
+            reference: `Annul. ${inv.invoiceNumber}`,
+            actorName: access.actorName,
+          });
+        }
+      }
+    }
+
+    inv.status = 'cancelled';
+    inv.paymentReference = 'ANNULÉE';
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'sales-crm-service',
+      action: inv.stockDeducted ? 'Facture annulée (Stock réintégré)' : 'Facture annulée',
+      resourceRef: `${inv.invoiceNumber} · ${inv.clientName}`,
+    });
+  });
+
+  if (!found) return res.status(404).json({ error: 'Facture introuvable.' });
+  if (errorMsg) return res.status(400).json({ error: errorMsg });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.post('/sales/invoices/:id/send-document', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'update', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { id } = req.params;
   let found = false;
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     const inv = org.invoices.find((i) => i.id === id);
-    if (inv) {
-      found = true;
-      const method = paymentMethod || inv.paymentMethod;
-      const prefix =
-        method === 'MVola' ? 'MV' : method === 'Orange Money' ? 'OM' : method === 'Airtel Money' ? 'AM' : 'VIR';
-      inv.paymentMethod = method;
-      inv.status = 'paid';
-      inv.paymentReference = `${prefix}-${Math.floor(1000000 + Math.random() * 8999999)}`;
-      appendAuditLog(org, {
-        actorName: access.actorName,
-        actorRole: access.actorRole,
-        serviceName: 'sales-crm-service',
-        action: `Paiement ${method} encaissé`,
-        resourceRef: `${inv.invoiceNumber} · ${inv.paymentReference}`,
-      });
+    if (!inv) return;
+    found = true;
+    if (!inv.linkedDocumentId) {
+      const linked = linkSalesDocToDocuments(
+        org,
+        'Facture',
+        inv.invoiceNumber,
+        inv.clientName,
+        inv.clientNif,
+        inv.totalTtcMga,
+        inv.items
+      );
+      inv.linkedDocumentId = linked.docId;
+      inv.linkedDocumentRef = linked.docRef;
+      if (linked.docRef) {
+        appendAuditLog(org, {
+          actorName: access.actorName,
+          actorRole: access.actorRole,
+          serviceName: 'sales-crm-service',
+          action: 'Facture envoyée pour signature/tampon',
+          resourceRef: `${inv.invoiceNumber} -> ${linked.docRef}`,
+        });
+      }
     }
   });
 
@@ -566,7 +1450,298 @@ apiGatewayRouter.patch('/sales/invoices/:id/pay', (req, res) => {
   res.json(serializeOrgState(nextOrg));
 });
 
-// 12. CRM Service — Advance Lead Stage
+// 11b. Sales Quotes (Devis & Proforma) & Conversion to Invoice
+apiGatewayRouter.post('/sales/quotes', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'create', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const {
+    clientName,
+    clientNif,
+    subtotalHtMga,
+    discountPercent,
+    validUntil,
+    items,
+    linkedLeadId,
+    projectName,
+    notes,
+    sendToDocuments,
+  } = req.body ?? {};
+  if (!clientName) {
+    return res.status(400).json({ error: 'Nom du client / prospect requis pour le devis.' });
+  }
+
+  const rawItems = Array.isArray(items) ? items : [];
+  const hasStockItems = rawItems.length > 0;
+  const discount = Math.max(0, Math.min(90, Number(discountPercent || 0)));
+
+  if (!hasStockItems) {
+    const manualHt = Number(subtotalHtMga || 0);
+    if (!Number.isFinite(manualHt) || manualHt <= 0) {
+      return res.status(400).json({ error: 'Montant HT ou articles requis pour le devis.' });
+    }
+  }
+
+  let validationError: string | null = null;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const seq = 100 + org.quotes!.length + 1;
+    const quoteNumber = `DEV-2026-0${seq}`;
+    const today = new Date().toISOString().slice(0, 10);
+    const defaultValid = new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10);
+
+    let resolvedItems: InvoiceLineItem[] | undefined;
+    let grossHt = Math.round(Number(subtotalHtMga || 0));
+
+    if (hasStockItems) {
+      const stockResult = resolveStockLines(org, rawItems, false, quoteNumber, access.actorName);
+      if (stockResult.error) {
+        validationError = stockResult.error;
+        return;
+      }
+      resolvedItems = stockResult.items;
+      grossHt = (resolvedItems || []).reduce((acc, l) => acc + l.lineTotalMga, 0);
+    }
+
+    const netHt = discount > 0 ? Math.round(grossHt * (1 - discount / 100)) : grossHt;
+    const tva = Math.round(netHt * 0.2);
+    const ttc = netHt + tva;
+
+    const cleanQuoteProject = projectName ? String(projectName).trim() : '';
+    const quote: SalesQuoteRecord = {
+      id: `quo-${Date.now()}`,
+      quoteNumber,
+      clientName: String(clientName).trim(),
+      clientNif: String(clientNif || '3000000000').trim(),
+      discountPercent: discount > 0 ? discount : undefined,
+      subtotalHtMga: netHt,
+      tvaMga: tva,
+      totalTtcMga: ttc,
+      validUntil: validUntil ? String(validUntil) : defaultValid,
+      status: 'Envoyé',
+      items: resolvedItems,
+      linkedLeadId: linkedLeadId ? String(linkedLeadId) : undefined,
+      projectName: cleanQuoteProject || undefined,
+      notes: notes ? String(notes).trim() : undefined,
+      createdAt: today,
+    };
+
+    if (linkedLeadId) {
+      const lead = org.leads.find((l) => l.id === linkedLeadId);
+      if (lead && (lead.stage === 'Prospection' || lead.stage === 'Qualification')) {
+        lead.stage = 'Devis envoyé';
+      }
+    }
+
+    if (sendToDocuments) {
+      const linked = linkSalesDocToDocuments(
+        org,
+        'Devis / Proforma',
+        quoteNumber,
+        quote.clientName,
+        quote.clientNif,
+        ttc,
+        resolvedItems
+      );
+      quote.linkedDocumentId = linked.docId;
+      quote.linkedDocumentRef = linked.docRef;
+    }
+
+    org.quotes!.unshift(quote);
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'sales-crm-service',
+      action: 'Devis Proforma Ariary créé',
+      resourceRef: `${quoteNumber} · ${quote.clientName} · ${ttc.toLocaleString('fr-FR')} Ar`,
+    });
+  });
+
+  if (validationError) {
+    return res.status(400).json({ error: validationError });
+  }
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/sales/quotes/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'update', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { id } = req.params;
+  const { status, sendToDocuments } = req.body ?? {};
+  let found = false;
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const quote = org.quotes!.find((q) => q.id === id);
+    if (!quote) return;
+    found = true;
+
+    if (
+      status === 'Brouillon' ||
+      status === 'Envoyé' ||
+      status === 'Accepté' ||
+      status === 'Refusé'
+    ) {
+      quote.status = status;
+    }
+    if (sendToDocuments && !quote.linkedDocumentId) {
+      const linked = linkSalesDocToDocuments(
+        org,
+        'Devis / Proforma',
+        quote.quoteNumber,
+        quote.clientName,
+        quote.clientNif,
+        quote.totalTtcMga,
+        quote.items
+      );
+      quote.linkedDocumentId = linked.docId;
+      quote.linkedDocumentRef = linked.docRef;
+    }
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'sales-crm-service',
+      action: `Devis mis à jour (${quote.status})`,
+      resourceRef: `${quote.quoteNumber} · ${quote.clientName}`,
+    });
+  });
+
+  if (!found) return res.status(404).json({ error: 'Devis introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.post('/sales/quotes/:id/convert', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'create', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { id } = req.params;
+  const { paymentMethod } = req.body ?? {};
+  let found = false;
+  let conversionError: string | null = null;
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const quote = org.quotes!.find((q) => q.id === id);
+    if (!quote) return;
+    found = true;
+    if (quote.status === 'Converti en facture') {
+      conversionError = 'Ce devis a déjà été converti en facture.';
+      return;
+    }
+
+    const seq = 100 + org.invoices.length + 1;
+    const invoiceNumber = `FAC-2026-0${seq}`;
+    const issuedAt = new Date().toISOString().slice(0, 10);
+    const dueDate = new Date(Date.now() + 15 * 86400_000).toISOString().slice(0, 10);
+
+    let resolvedItems: InvoiceLineItem[] | undefined;
+    if (quote.items && quote.items.length > 0) {
+      const stockResult = resolveStockLines(
+        org,
+        quote.items.map((l) => ({ inventoryItemId: l.inventoryItemId, quantity: l.quantity })),
+        true,
+        invoiceNumber,
+        access.actorName
+      );
+      if (stockResult.error) {
+        conversionError = stockResult.error;
+        return;
+      }
+      resolvedItems = stockResult.items;
+    }
+
+    org.invoices.unshift({
+      id: `inv-${Date.now()}`,
+      invoiceNumber,
+      clientName: quote.clientName,
+      clientNif: quote.clientNif,
+      discountPercent: quote.discountPercent,
+      subtotalHtMga: quote.subtotalHtMga,
+      tvaMga: quote.tvaMga,
+      totalTtcMga: quote.totalTtcMga,
+      paymentMethod: paymentMethod || 'MVola',
+      paymentReference: 'EN ATTENTE',
+      status: 'pending',
+      issuedAt,
+      dueAt: dueDate,
+      items: resolvedItems,
+      stockDeducted: Boolean(resolvedItems && resolvedItems.length > 0),
+      linkedQuoteNumber: quote.quoteNumber,
+      projectName: quote.projectName,
+      notes: quote.notes,
+    });
+
+    quote.status = 'Converti en facture';
+    quote.convertedInvoiceNumber = invoiceNumber;
+
+    if (quote.linkedLeadId) {
+      const lead = org.leads.find((l) => l.id === quote.linkedLeadId);
+      if (lead) lead.stage = 'Gagné';
+    }
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'sales-crm-service',
+      action: 'Devis converti en Facture Ariary',
+      resourceRef: `${quote.quoteNumber} -> ${invoiceNumber} (${quote.clientName})`,
+    });
+  });
+
+  if (!found) return res.status(404).json({ error: 'Devis introuvable.' });
+  if (conversionError) return res.status(400).json({ error: conversionError });
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+// 12. CRM Service — Create Lead & Advance Lead Stage
+apiGatewayRouter.post('/sales/leads', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'crm', 'create', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { companyName, contactName, phone, city, estimatedValueMga, stage, notes } = req.body ?? {};
+  if (!companyName || !contactName) {
+    return res.status(400).json({ error: 'Nom de l’entreprise/client et contact requis.' });
+  }
+
+  const validStages = ['Prospection', 'Qualification', 'Devis envoyé', 'Négociation', 'Gagné'] as const;
+  const resolvedStage = validStages.includes(stage) ? stage : 'Prospection';
+  const estValue = Math.max(0, Math.round(Number(estimatedValueMga || 0)));
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    org.leads.unshift({
+      id: `lead-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      companyName: String(companyName).trim(),
+      contactName: String(contactName).trim(),
+      phone: String(phone || '').trim() || '+261 34 00 000 00',
+      city: String(city || 'Antananarivo').trim(),
+      stage: resolvedStage,
+      estimatedValueMga: estValue,
+      notes: notes ? String(notes).trim() : undefined,
+    });
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'sales-crm-service',
+      action: 'Nouveau prospect CRM ajouté',
+      resourceRef: `${String(companyName).trim()} · ${estValue.toLocaleString('fr-FR')} Ar`,
+    });
+  });
+
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
 apiGatewayRouter.patch('/sales/leads/:id', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
@@ -610,23 +1785,40 @@ apiGatewayRouter.post('/inventory/items', (req, res) => {
   }
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const itemId = `inv-item-${Date.now()}`;
+    const cleanSku = String(sku).toUpperCase().trim();
+    const cleanName = String(name).trim();
+    const initialQty = Math.max(0, Number(quantityOnHand || 0));
     org.inventory.unshift({
-      id: `inv-item-${Date.now()}`,
-      sku: String(sku).toUpperCase().trim(),
-      name: String(name).trim(),
+      id: itemId,
+      sku: cleanSku,
+      name: cleanName,
       category: category || 'Matériel',
       warehouse: warehouse || 'Antananarivo - Analakely',
-      quantityOnHand: Math.max(0, Number(quantityOnHand || 0)),
+      quantityOnHand: initialQty,
       reorderThreshold: Math.max(1, Number(reorderThreshold || 5)),
       unitPriceMga: Math.max(0, Number(unitPriceMga || 100_000)),
       supplierName: supplierName || 'Fournisseur Local',
     });
+    if (initialQty > 0) {
+      appendStockMovement(org, {
+        inventoryItemId: itemId,
+        sku: cleanSku,
+        itemName: cleanName,
+        type: 'Entrée / Réappro',
+        quantityDelta: initialQty,
+        balanceAfter: initialQty,
+        reference: 'Stock initial',
+        actorName: access.actorName,
+      });
+    }
     appendAuditLog(org, {
       actorName: access.actorName,
       actorRole: access.actorRole,
       serviceName: 'inventory-service',
       action: 'Article ajouté au catalogue',
-      resourceRef: `${sku} · ${name}`,
+      resourceRef: `${cleanSku} · ${cleanName}`,
     });
   });
 
@@ -644,10 +1836,21 @@ apiGatewayRouter.patch('/inventory/items/:id/restock', (req, res) => {
   let found = false;
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
     const item = org.inventory.find((i) => i.id === id);
     if (item) {
       found = true;
       item.quantityOnHand = Math.max(0, item.quantityOnHand + delta);
+      appendStockMovement(org, {
+        inventoryItemId: item.id,
+        sku: item.sku,
+        itemName: item.name,
+        type: 'Entrée / Réappro',
+        quantityDelta: delta,
+        balanceAfter: item.quantityOnHand,
+        reference: 'Réapprovisionnement',
+        actorName: access.actorName,
+      });
       appendAuditLog(org, {
         actorName: access.actorName,
         actorRole: access.actorRole,
@@ -926,6 +2129,466 @@ apiGatewayRouter.patch('/projects/meal/logs/:id', (req, res) => {
   res.json(serializeOrgState(nextOrg));
 });
 
+// 14b. Finance & Juridique Service — Fundings (Bailleurs ONG, Dons, Subventions, Revenus), Expenses & Legal Contracts
+const VALID_FUNDING_TYPES: FundingType[] = [
+  'Bailleur ONG',
+  'Don privé',
+  'Subvention publique',
+  'Dotation budgétaire',
+  'Cotisation / Fonds propres',
+  'Autre revenu',
+];
+
+const EXPENSE_PCG_MAP: Record<ExpenseCategory, string> = {
+  'Prestataire local': '611',
+  'Activité terrain / MEAL': '625',
+  'Achat / Logistique': '601',
+  'Personnel / Indemnité': '641',
+  Fonctionnement: '626',
+  'Fiscalité / Redevance': '635',
+};
+
+const VALID_CONTRACT_KINDS: LegalContractKind[] = [
+  'Prestataire local',
+  'Offre / Appel d’offres',
+  'Convention Partenaire',
+  'Convention Bailleur / Subvention',
+  'Bail / Autre',
+];
+
+function linkContractToDocuments(org: OrganizationWorkspace, contract: LegalContractRecord): void {
+  if (!org.enabledModules.includes('documents') || contract.linkedDocumentId) return;
+  const seq = 100 + org.documents.length + 1;
+  const isPublic = contract.contractKind === 'Convention Bailleur / Subvention';
+  const targetType = isPublic ? 'Établissement public' : 'Client';
+  const prefix = isPublic ? 'EP-DOC' : 'VISA-JUR';
+  const ref = `${prefix}-2026-0${seq}`;
+  const docId = `doc-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+  const safeFileName = `${(contract.title || 'contrat_juridique')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')}.html`;
+
+  org.documents.unshift({
+    id: docId,
+    reference: ref,
+    title: `${contract.contractKind || 'Contrat'} — ${contract.title}`,
+    category: contract.contractKind || contract.category || 'Contrat Juridique',
+    targetType,
+    counterparty: contract.counterparty,
+    summaryContent: [
+      `Référence juridique : ${contract.reference || contract.id}`,
+      contract.amountMga ? `Montant Ariary : ${contract.amountMga.toLocaleString('fr-FR')} Ar` : null,
+      contract.projectName ? `Projet / MEAL : ${contract.projectName}` : null,
+      `Échéance : ${contract.expiresAt}`,
+      contract.notes ? `Notes : ${contract.notes}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    fileName: safeFileName,
+    status: 'En attente de visa',
+    createdAt: new Date().toISOString().slice(0, 10),
+  });
+  contract.linkedDocumentId = docId;
+  contract.linkedDocumentRef = ref;
+}
+
+apiGatewayRouter.post('/finance/fundings', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'finance_juridique', 'create', 'finance');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const {
+    title,
+    fundingType,
+    donorOrSource,
+    projectName,
+    pledgedAmountMga,
+    receivedAmountMga,
+    channel,
+    paymentReference,
+    startDate,
+    endDate,
+    status,
+    notes,
+  } = req.body ?? {};
+
+  const pledged = Math.round(Number(pledgedAmountMga || 0));
+  const received = Math.max(0, Math.round(Number(receivedAmountMga || 0)));
+  if (!title || !donorOrSource || !Number.isFinite(pledged) || pledged <= 0) {
+    return res.status(400).json({ error: 'Intitulé, bailleur/source et montant alloué (> 0 Ar) requis.' });
+  }
+
+  const resolvedType: FundingType = VALID_FUNDING_TYPES.includes(fundingType)
+    ? fundingType
+    : 'Bailleur ONG';
+  const resolvedChannel =
+    channel === 'MVola' ||
+    channel === 'Orange Money' ||
+    channel === 'Airtel Money' ||
+    channel === 'Espèces' ||
+    channel === 'Trésor Public'
+      ? channel
+      : 'Virement';
+
+  const autoStatus: 'Promis' | 'Reçu partiellement' | 'Encaissé' | 'Clôturé' =
+    status === 'Clôturé' || status === 'Promis' || status === 'Reçu partiellement' || status === 'Encaissé'
+      ? status
+      : received >= pledged
+        ? 'Encaissé'
+        : received > 0
+          ? 'Reçu partiellement'
+          : 'Promis';
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const seq = String(org.fundingSources!.length + 1).padStart(3, '0');
+    const ref = `FIN-2026-${seq}`;
+    const cleanProject = projectName ? String(projectName).trim() : undefined;
+    const cleanPayRef = typeof paymentReference === 'string' ? paymentReference.trim().slice(0, 64) : '';
+
+    org.fundingSources!.unshift({
+      id: `fund-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      reference: ref,
+      title: String(title).trim(),
+      fundingType: resolvedType,
+      donorOrSource: String(donorOrSource).trim(),
+      projectName: cleanProject || undefined,
+      pledgedAmountMga: pledged,
+      receivedAmountMga: received,
+      channel: resolvedChannel,
+      paymentReference: cleanPayRef || undefined,
+      startDate: startDate ? String(startDate) : new Date().toISOString().slice(0, 10),
+      endDate: endDate ? String(endDate) : undefined,
+      status: autoStatus,
+      notes: notes ? String(notes).trim() : undefined,
+      createdAt: new Date().toISOString().slice(0, 10),
+    });
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'finance-projects-service',
+      action: `${resolvedType} enregistré (${autoStatus})`,
+      resourceRef: `${ref} · ${String(donorOrSource).trim()} · ${pledged.toLocaleString('fr-FR')} Ar`,
+    });
+  });
+
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/finance/fundings/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'finance_juridique', 'update', 'finance');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { id } = req.params;
+  const { addReceivedMga, receivedAmountMga, paymentReference, status, projectName, notes } = req.body ?? {};
+  let found = false;
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const fund = org.fundingSources!.find((f) => f.id === id);
+    if (!fund) return;
+    found = true;
+
+    const addAmt = Number(addReceivedMga || 0);
+    if (Number.isFinite(addAmt) && addAmt > 0) {
+      fund.receivedAmountMga += Math.round(addAmt);
+    } else if (receivedAmountMga !== undefined && Number.isFinite(Number(receivedAmountMga))) {
+      fund.receivedAmountMga = Math.max(0, Math.round(Number(receivedAmountMga)));
+    }
+
+    if (typeof paymentReference === 'string' && paymentReference.trim()) {
+      fund.paymentReference = paymentReference.trim().slice(0, 64);
+    }
+    if (projectName !== undefined) {
+      fund.projectName = String(projectName).trim() || undefined;
+    }
+    if (notes !== undefined) {
+      fund.notes = String(notes).trim() || undefined;
+    }
+
+    if (
+      status === 'Promis' ||
+      status === 'Reçu partiellement' ||
+      status === 'Encaissé' ||
+      status === 'Clôturé'
+    ) {
+      fund.status = status;
+    } else if (fund.status !== 'Clôturé') {
+      fund.status =
+        fund.receivedAmountMga >= fund.pledgedAmountMga
+          ? 'Encaissé'
+          : fund.receivedAmountMga > 0
+            ? 'Reçu partiellement'
+            : 'Promis';
+    }
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'finance-projects-service',
+      action: `Financement mis à jour (${fund.status})`,
+      resourceRef: `${fund.reference} · Encaissé ${fund.receivedAmountMga.toLocaleString('fr-FR')} / ${fund.pledgedAmountMga.toLocaleString('fr-FR')} Ar`,
+    });
+  });
+
+  if (!found) return res.status(404).json({ error: 'Financement introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.post('/finance/expenses', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'finance_juridique', 'create', 'finance');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const {
+    label,
+    category,
+    amountMga,
+    beneficiary,
+    paymentMethod,
+    paymentReference,
+    expenseDate,
+    fundingSourceId,
+    projectName,
+    legalContractId,
+    status,
+  } = req.body ?? {};
+
+  const amount = Math.round(Number(amountMga || 0));
+  if (!label || !beneficiary || !Number.isFinite(amount) || amount <= 0) {
+    return res.status(400).json({ error: 'Libellé, bénéficiaire/prestataire et montant (> 0 Ar) requis.' });
+  }
+
+  const resolvedCat: ExpenseCategory = Object.prototype.hasOwnProperty.call(EXPENSE_PCG_MAP, category)
+    ? (category as ExpenseCategory)
+    : 'Prestataire local';
+  const pcgAccount = EXPENSE_PCG_MAP[resolvedCat];
+  const resolvedMethod =
+    paymentMethod === 'MVola' ||
+    paymentMethod === 'Orange Money' ||
+    paymentMethod === 'Airtel Money' ||
+    paymentMethod === 'Espèces'
+      ? paymentMethod
+      : 'Virement';
+  const resolvedStatus = status === 'Payée' ? 'Payée' : 'Engagée';
+  const cleanExpRef = typeof paymentReference === 'string' ? paymentReference.trim().slice(0, 64) : '';
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const seq = String(org.financeExpenses!.length + 1).padStart(3, '0');
+    const ref = `DEP-2026-${seq}`;
+
+    const linkedFund = fundingSourceId
+      ? org.fundingSources!.find((f) => f.id === fundingSourceId)
+      : undefined;
+    const linkedContract = legalContractId
+      ? org.contracts.find((c) => c.id === legalContractId)
+      : undefined;
+    const resolvedProject =
+      (projectName ? String(projectName).trim() : '') ||
+      linkedFund?.projectName ||
+      linkedContract?.projectName ||
+      undefined;
+
+    org.financeExpenses!.unshift({
+      id: `exp-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      reference: ref,
+      label: String(label).trim(),
+      category: resolvedCat,
+      pcgAccount,
+      amountMga: amount,
+      beneficiary: String(beneficiary).trim(),
+      paymentMethod: resolvedMethod,
+      paymentReference: cleanExpRef || undefined,
+      expenseDate: expenseDate ? String(expenseDate) : new Date().toISOString().slice(0, 10),
+      fundingSourceId: linkedFund?.id,
+      fundingSourceTitle: linkedFund ? `${linkedFund.reference} · ${linkedFund.title}` : undefined,
+      projectName: resolvedProject,
+      legalContractId: linkedContract?.id,
+      legalContractRef: linkedContract ? linkedContract.reference || linkedContract.title : undefined,
+      status: resolvedStatus,
+      createdAt: new Date().toISOString().slice(0, 10),
+    });
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'finance-projects-service',
+      action: `Dépense PCG ${pcgAccount} (${resolvedStatus})`,
+      resourceRef: `${ref} · ${String(beneficiary).trim()} · ${amount.toLocaleString('fr-FR')} Ar`,
+    });
+  });
+
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/finance/expenses/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'finance_juridique', 'update', 'finance');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { id } = req.params;
+  const { status, paymentReference } = req.body ?? {};
+  let found = false;
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const exp = org.financeExpenses!.find((e) => e.id === id);
+    if (!exp) return;
+    found = true;
+
+    if (status === 'Engagée' || status === 'Payée') {
+      exp.status = status;
+    }
+    if (typeof paymentReference === 'string' && paymentReference.trim()) {
+      exp.paymentReference = paymentReference.trim().slice(0, 64);
+    }
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'finance-projects-service',
+      action: `Dépense marquée ${exp.status}`,
+      resourceRef: `${exp.reference} · ${exp.amountMga.toLocaleString('fr-FR')} Ar`,
+    });
+  });
+
+  if (!found) return res.status(404).json({ error: 'Dépense introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.post('/finance/contracts', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'finance_juridique', 'create', 'finance');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const {
+    contractKind,
+    title,
+    counterparty,
+    category,
+    amountMga,
+    startDate,
+    expiresAt,
+    projectName,
+    fundingSourceId,
+    status,
+    notes,
+    sendToDocuments,
+  } = req.body ?? {};
+
+  if (!title || !counterparty || !expiresAt) {
+    return res.status(400).json({ error: 'Objet du contrat/offre, contrepartie et date d’échéance requis.' });
+  }
+
+  const resolvedKind: LegalContractKind = VALID_CONTRACT_KINDS.includes(contractKind)
+    ? contractKind
+    : 'Prestataire local';
+  const resolvedStatus: LegalContractRecord['status'] =
+    status === 'À renouveler' || status === 'En révision' || status === 'Clôturé' ? status : 'Conforme';
+  const parsedAmount =
+    amountMga !== undefined && amountMga !== '' && Number.isFinite(Number(amountMga))
+      ? Math.max(0, Math.round(Number(amountMga)))
+      : undefined;
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const seq = String(org.contracts.length + 1).padStart(3, '0');
+    const ref = `JUR-2026-${seq}`;
+    const linkedFund = fundingSourceId
+      ? org.fundingSources!.find((f) => f.id === fundingSourceId)
+      : undefined;
+
+    const newContract: LegalContractRecord = {
+      id: `leg-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      reference: ref,
+      contractKind: resolvedKind,
+      title: String(title).trim(),
+      counterparty: String(counterparty).trim(),
+      category: String(category || resolvedKind).trim(),
+      amountMga: parsedAmount,
+      startDate: startDate ? String(startDate) : new Date().toISOString().slice(0, 10),
+      expiresAt: String(expiresAt),
+      projectName: (projectName ? String(projectName).trim() : '') || linkedFund?.projectName || undefined,
+      fundingSourceId: linkedFund?.id,
+      notes: notes ? String(notes).trim() : undefined,
+      status: resolvedStatus,
+    };
+
+    if (sendToDocuments) {
+      linkContractToDocuments(org, newContract);
+    }
+
+    org.contracts.unshift(newContract);
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'finance-projects-service',
+      action: `Acte juridique archivé (${resolvedKind})`,
+      resourceRef: `${ref} · ${newContract.counterparty}`,
+    });
+  });
+
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/finance/contracts/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'finance_juridique', 'update', 'finance');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { id } = req.params;
+  const { status, expiresAt, amountMga, notes, sendToDocuments } = req.body ?? {};
+  let found = false;
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const contract = org.contracts.find((c) => c.id === id);
+    if (!contract) return;
+    found = true;
+
+    if (
+      status === 'Conforme' ||
+      status === 'À renouveler' ||
+      status === 'En révision' ||
+      status === 'Clôturé'
+    ) {
+      contract.status = status;
+    }
+    if (expiresAt) {
+      contract.expiresAt = String(expiresAt);
+    }
+    if (amountMga !== undefined && Number.isFinite(Number(amountMga))) {
+      contract.amountMga = Math.max(0, Math.round(Number(amountMga)));
+    }
+    if (notes !== undefined) {
+      contract.notes = String(notes).trim() || undefined;
+    }
+    if (sendToDocuments) {
+      linkContractToDocuments(org, contract);
+    }
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'finance-projects-service',
+      action: `Contrat juridique mis à jour (${contract.status})`,
+      resourceRef: `${contract.reference || contract.id} · ${contract.counterparty}`,
+    });
+  });
+
+  if (!found) return res.status(404).json({ error: 'Contrat juridique introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
 // 15. Organization Plan Switcher
 apiGatewayRouter.patch('/organization/plan', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
@@ -1086,14 +2749,27 @@ apiGatewayRouter.post('/documents/:id/sign', (req, res) => {
   res.json(serializeOrgState(nextOrg));
 });
 
-// 17. Entraide Module — Free/Paid Trainings (Finance Linked) & Distributions (entraide-service)
+// 17. Entraide & Formations / Dons (Entreprises, Secteur Public & ONG) — Linked to Projects, MEAL, HR & Finance
 apiGatewayRouter.post('/entraide/trainings', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
   const access = checkAccess(ctx, 'entraide_social', 'create', 'entraide');
   if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
 
-  const { title, category, trainer, sessionDate, location, capacity, isPaid, feeMga } = req.body ?? {};
+  const {
+    title,
+    category,
+    trainer,
+    trainerEmployeeId,
+    sessionDate,
+    location,
+    capacity,
+    isPaid,
+    feeMga,
+    projectName,
+    mealIndicatorId,
+    autoSyncMeal,
+  } = req.body ?? {};
   if (!title) {
     return res.status(400).json({ error: 'Titre de formation requis.' });
   }
@@ -1102,16 +2778,32 @@ apiGatewayRouter.post('/entraide/trainings', (req, res) => {
   const fee = paidFlag ? Math.max(1000, Number(feeMga || 25_000)) : 0;
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const trainerEmp = trainerEmployeeId
+      ? org.employees.find((e) => e.id === trainerEmployeeId)
+      : undefined;
+    const linkedInd = mealIndicatorId
+      ? org.mealIndicators.find((m) => m.id === mealIndicatorId)
+      : undefined;
+    const cleanProject =
+      (projectName ? String(projectName).trim() : '') || linkedInd?.projectName || undefined;
+
     org.trainings.unshift({
       id: `trn-${Date.now()}`,
       title: String(title).trim(),
-      category: String(category || 'Formation communautaire').trim(),
-      trainer: String(trainer || access.actorName).trim(),
+      category: String(category || 'Renforcement de capacités').trim(),
+      trainer: String(trainer || trainerEmp?.fullName || access.actorName).trim(),
+      trainerEmployeeId: trainerEmp?.id,
+      trainerMatricule: trainerEmp?.matricule,
+      trainerDepartment: trainerEmp?.department,
       sessionDate: String(sessionDate || new Date().toISOString().slice(0, 10)),
       location: String(location || org.city).trim(),
       capacity: Math.max(5, Number(capacity || 30)),
       isPaid: paidFlag,
       feeMga: fee,
+      projectName: cleanProject,
+      mealIndicatorId: linkedInd?.id,
+      mealIndicatorCode: linkedInd?.code,
+      autoSyncMeal: Boolean(autoSyncMeal ?? Boolean(linkedInd)),
       enrollments: [],
     });
 
@@ -1119,8 +2811,8 @@ apiGatewayRouter.post('/entraide/trainings', (req, res) => {
       actorName: access.actorName,
       actorRole: access.actorRole,
       serviceName: 'entraide-service',
-      action: paidFlag ? 'Formation payante créée (liée Finance)' : 'Formation gratuite créée',
-      resourceRef: `${title}${paidFlag ? ` · ${fee} Ar` : ' · Gratuit'}`,
+      action: paidFlag ? 'Formation payante créée (liée Projet/Finance)' : 'Formation gratuite créée',
+      resourceRef: `${String(title).trim()}${cleanProject ? ` · ${cleanProject}` : ''}${paidFlag ? ` · ${fee} Ar` : ' · Gratuit'}`,
     });
   });
 
@@ -1134,8 +2826,17 @@ apiGatewayRouter.post('/entraide/trainings/:id/enroll', (req, res) => {
   if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
 
   const { id } = req.params;
-  const { participantName, phone, paymentMethod } = req.body ?? {};
-  if (!participantName) {
+  const {
+    participantName,
+    participantType,
+    employeeId,
+    locality,
+    phone,
+    attendanceStatus,
+    paymentMethod,
+    paymentReference,
+  } = req.body ?? {};
+  if (!participantName && !employeeId) {
     return res.status(400).json({ error: 'Nom du participant requis.' });
   }
 
@@ -1146,6 +2847,20 @@ apiGatewayRouter.post('/entraide/trainings/:id/enroll', (req, res) => {
     found = true;
 
     const today = new Date().toISOString().slice(0, 10);
+    const resolvedType =
+      participantType === 'Employé / Personnel RH' || participantType === 'Partenaire local'
+        ? participantType
+        : 'Bénéficiaire externe';
+    const emp =
+      resolvedType === 'Employé / Personnel RH' && employeeId
+        ? org.employees.find((e) => e.id === employeeId)
+        : undefined;
+    const resolvedName = String(participantName || emp?.fullName || '').trim();
+    const resolvedAttendance =
+      attendanceStatus === 'Présent / Certifié' || attendanceStatus === 'Absent'
+        ? attendanceStatus
+        : 'Inscrit';
+
     let linkedInvoiceNumber: string | undefined;
 
     if (trn.isPaid && trn.feeMga > 0) {
@@ -1160,29 +2875,38 @@ apiGatewayRouter.post('/entraide/trainings/:id/enroll', (req, res) => {
         method === 'MVola' ? 'MV' : method === 'Orange Money' ? 'OM' : method === 'Airtel Money' ? 'AM' : 'VIR';
       const seq = String(org.invoices.length + 1).padStart(3, '0');
       linkedInvoiceNumber = `ENT-2026-${seq}`;
+      const customRef = typeof paymentReference === 'string' ? paymentReference.trim().slice(0, 64) : '';
+      const resolvedRef = customRef || `${prefix}-ENT-${Math.floor(1000 + Math.random() * 8999)}`;
 
       org.invoices.unshift({
         id: `ent-inv-${Date.now()}`,
         invoiceNumber: linkedInvoiceNumber,
-        clientName: `Formation (${trn.title}) — ${String(participantName).trim()}`,
+        clientName: `Formation (${trn.title}) — ${resolvedName}`,
         clientNif: 'ENTRAIDE',
         subtotalHtMga: trn.feeMga,
         tvaMga: 0,
         totalTtcMga: trn.feeMga,
         paymentMethod: method,
-        paymentReference: `${prefix}-ENT-${Math.floor(1000 + Math.random() * 8999)}`,
+        paymentReference: resolvedRef,
         status: 'paid',
         issuedAt: today,
         dueAt: today,
+        projectName: trn.projectName,
       });
 
       trn.enrollments.unshift({
         id: `enr-${Date.now()}`,
-        participantName: String(participantName).trim(),
+        participantName: resolvedName,
+        participantType: resolvedType,
+        employeeId: emp?.id,
+        employeeMatricule: emp?.matricule,
+        locality: locality ? String(locality).trim() : undefined,
         phone: String(phone || '+261 34 00 000 00').trim(),
         enrolledAt: today,
+        attendanceStatus: resolvedAttendance,
         amountPaidMga: trn.feeMga,
         paymentMethod: method,
+        paymentReference: resolvedRef,
         linkedInvoiceNumber,
       });
 
@@ -1190,15 +2914,20 @@ apiGatewayRouter.post('/entraide/trainings/:id/enroll', (req, res) => {
         actorName: access.actorName,
         actorRole: access.actorRole,
         serviceName: 'finance-projects-service',
-        action: 'Recette formation Entraide enregistrée en Finance',
-        resourceRef: `${linkedInvoiceNumber} · ${trn.feeMga} Ar (${method})`,
+        action: 'Recette formation enregistrée en Finance',
+        resourceRef: `${linkedInvoiceNumber} · ${trn.feeMga} Ar (${method} · ${resolvedRef})${trn.projectName ? ` · ${trn.projectName}` : ''}`,
       });
     } else {
       trn.enrollments.unshift({
         id: `enr-${Date.now()}`,
-        participantName: String(participantName).trim(),
+        participantName: resolvedName,
+        participantType: resolvedType,
+        employeeId: emp?.id,
+        employeeMatricule: emp?.matricule,
+        locality: locality ? String(locality).trim() : undefined,
         phone: String(phone || '+261 34 00 000 00').trim(),
         enrolledAt: today,
+        attendanceStatus: resolvedAttendance,
         amountPaidMga: 0,
         paymentMethod: 'Gratuit',
       });
@@ -1208,13 +2937,73 @@ apiGatewayRouter.post('/entraide/trainings/:id/enroll', (req, res) => {
         actorRole: access.actorRole,
         serviceName: 'entraide-service',
         action: 'Inscription formation gratuite validée',
-        resourceRef: `${participantName} · ${trn.title}`,
+        resourceRef: `${resolvedName} · ${trn.title}`,
       });
+    }
+
+    if (resolvedAttendance === 'Présent / Certifié' && trn.autoSyncMeal && trn.mealIndicatorId) {
+      const ind = org.mealIndicators.find((m) => m.id === trn.mealIndicatorId);
+      if (ind) {
+        ind.actualValue += 1;
+        ind.lastMeasuredAt = today;
+      }
     }
   });
 
   if (!found) return res.status(404).json({ error: 'Formation introuvable.' });
   res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/entraide/trainings/:id/enrollments/:enrollmentId', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'entraide_social', 'update', 'entraide');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { id, enrollmentId } = req.params;
+  const { attendanceStatus } = req.body ?? {};
+  if (
+    attendanceStatus !== 'Inscrit' &&
+    attendanceStatus !== 'Présent / Certifié' &&
+    attendanceStatus !== 'Absent'
+  ) {
+    return res.status(400).json({ error: 'Statut de présence invalide.' });
+  }
+
+  let found = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const trn = org.trainings.find((t) => t.id === id);
+    const enr = trn?.enrollments.find((e) => e.id === enrollmentId);
+    if (!trn || !enr) return;
+    found = true;
+
+    const prevStatus = enr.attendanceStatus || 'Inscrit';
+    enr.attendanceStatus = attendanceStatus;
+
+    if (trn.autoSyncMeal && trn.mealIndicatorId && prevStatus !== attendanceStatus) {
+      const ind = org.mealIndicators.find((m) => m.id === trn.mealIndicatorId);
+      if (ind) {
+        if (attendanceStatus === 'Présent / Certifié') {
+          ind.actualValue += 1;
+          ind.lastMeasuredAt = new Date().toISOString().slice(0, 10);
+        } else if (prevStatus === 'Présent / Certifié') {
+          ind.actualValue = Math.max(0, ind.actualValue - 1);
+          ind.lastMeasuredAt = new Date().toISOString().slice(0, 10);
+        }
+      }
+    }
+
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'entraide-service',
+      action: `Assiduité formation (${attendanceStatus})`,
+      resourceRef: `${enr.participantName} · ${trn.title}`,
+    });
+  });
+
+  if (!found) return res.status(404).json({ error: 'Inscription introuvable.' });
+  res.json(serializeOrgState(nextOrg));
 });
 
 apiGatewayRouter.post('/entraide/distributions', (req, res) => {
@@ -1223,22 +3012,67 @@ apiGatewayRouter.post('/entraide/distributions', (req, res) => {
   const access = checkAccess(ctx, 'entraide_social', 'create', 'entraide');
   if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
 
-  const { itemName, category, beneficiaryGroup, region, quantityDistributed, unitLabel, unitValueMga } =
-    req.body ?? {};
+  const {
+    distributionType,
+    itemName,
+    category,
+    beneficiaryGroup,
+    region,
+    quantityDistributed,
+    unitLabel,
+    unitValueMga,
+    responsibleEmployeeId,
+    projectName,
+    mealIndicatorId,
+    autoSyncMeal,
+    fundingSourceId,
+    paymentMethod,
+    paymentReference,
+  } = req.body ?? {};
   if (!itemName || !beneficiaryGroup) {
-    return res.status(400).json({ error: 'Article et bénéficiaire requis.' });
+    return res.status(400).json({ error: 'Article/dotation et bénéficiaire requis.' });
   }
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
     const seq = String(org.distributions.length + 1).padStart(3, '0');
     const reference = `DIST-2026-${seq}`;
     const qty = Math.max(1, Number(quantityDistributed || 1));
 
+    const respEmp = responsibleEmployeeId
+      ? org.employees.find((e) => e.id === responsibleEmployeeId)
+      : undefined;
+    const linkedFund = fundingSourceId
+      ? org.fundingSources!.find((f) => f.id === fundingSourceId)
+      : undefined;
+    const linkedInd = mealIndicatorId
+      ? org.mealIndicators.find((m) => m.id === mealIndicatorId)
+      : undefined;
+    const cleanProject =
+      (projectName ? String(projectName).trim() : '') ||
+      linkedFund?.projectName ||
+      linkedInd?.projectName ||
+      undefined;
+
+    const resolvedPayMethod =
+      paymentMethod === 'Espèces' ||
+      paymentMethod === 'MVola' ||
+      paymentMethod === 'Orange Money' ||
+      paymentMethod === 'Airtel Money' ||
+      paymentMethod === 'Virement' ||
+      paymentMethod === 'Nature'
+        ? paymentMethod
+        : distributionType === 'Don cash (Transfert monétaire)'
+          ? 'MVola'
+          : 'Nature';
+    const cleanPayRef = typeof paymentReference === 'string' ? paymentReference.trim().slice(0, 64) : '';
+
     org.distributions.unshift({
       id: `dist-${Date.now()}`,
       reference,
+      distributionType: distributionType || undefined,
       itemName: String(itemName).trim(),
-      category: String(category || 'Soutien social').trim(),
+      category: String(category || distributionType || 'Soutien social / RSE').trim(),
       beneficiaryGroup: String(beneficiaryGroup).trim(),
       region: String(region || org.city).trim(),
       quantityDistributed: qty,
@@ -1246,14 +3080,25 @@ apiGatewayRouter.post('/entraide/distributions', (req, res) => {
       unitValueMga: Math.max(0, Number(unitValueMga || 0)),
       distributionDate: new Date().toISOString().slice(0, 10),
       status: 'Planifiée',
+      responsibleEmployeeId: respEmp?.id,
+      responsibleName: respEmp?.fullName,
+      responsibleMatricule: respEmp?.matricule,
+      projectName: cleanProject,
+      mealIndicatorId: linkedInd?.id,
+      mealIndicatorCode: linkedInd?.code,
+      autoSyncMeal: Boolean(autoSyncMeal ?? Boolean(linkedInd)),
+      fundingSourceId: linkedFund?.id,
+      fundingSourceTitle: linkedFund ? `${linkedFund.reference} · ${linkedFund.title}` : undefined,
+      paymentMethod: resolvedPayMethod,
+      paymentReference: cleanPayRef || undefined,
     });
 
     appendAuditLog(org, {
       actorName: access.actorName,
       actorRole: access.actorRole,
       serviceName: 'entraide-service',
-      action: 'Opération de distribution créée',
-      resourceRef: `${reference} · ${qty} ${unitLabel || 'unités'} -> ${beneficiaryGroup}`,
+      action: 'Opération de don / distribution créée',
+      resourceRef: `${reference} · ${qty} ${unitLabel || 'unités'} -> ${beneficiaryGroup}${cleanProject ? ` · ${cleanProject}` : ''}`,
     });
   });
 
@@ -1267,17 +3112,88 @@ apiGatewayRouter.patch('/entraide/distributions/:id/status', (req, res) => {
   if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
 
   const { id } = req.params;
-  const { status } = req.body ?? {};
+  const { status, paymentMethod, paymentReference } = req.body ?? {};
   if (status !== 'Planifiée' && status !== 'En cours' && status !== 'Distribuée') {
     return res.status(400).json({ error: 'Statut de distribution invalide.' });
   }
 
   let found = false;
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
     const dist = org.distributions.find((d) => d.id === id);
     if (!dist) return;
     found = true;
+
+    const today = new Date().toISOString().slice(0, 10);
+    if (
+      paymentMethod === 'Espèces' ||
+      paymentMethod === 'MVola' ||
+      paymentMethod === 'Orange Money' ||
+      paymentMethod === 'Airtel Money' ||
+      paymentMethod === 'Virement' ||
+      paymentMethod === 'Nature'
+    ) {
+      dist.paymentMethod = paymentMethod;
+    }
+    if (typeof paymentReference === 'string' && paymentReference.trim()) {
+      dist.paymentReference = paymentReference.trim().slice(0, 64);
+    }
+
     dist.status = status;
+
+    if (status === 'Distribuée') {
+      if (dist.autoSyncMeal && dist.mealIndicatorId && !dist.mealSynced) {
+        const ind = org.mealIndicators.find((m) => m.id === dist.mealIndicatorId);
+        if (ind) {
+          ind.actualValue += dist.quantityDistributed;
+          ind.lastMeasuredAt = today;
+          dist.mealSynced = true;
+        }
+      }
+
+      const totalVal = Math.round(dist.quantityDistributed * dist.unitValueMga);
+      const shouldImputeFinance =
+        !dist.linkedExpenseRef &&
+        totalVal > 0 &&
+        (Boolean(dist.fundingSourceId) ||
+          dist.distributionType === 'Don cash (Transfert monétaire)' ||
+          (dist.paymentMethod && dist.paymentMethod !== 'Nature'));
+
+      if (shouldImputeFinance) {
+        const expSeq = String(org.financeExpenses!.length + 1).padStart(3, '0');
+        const expRef = `DEP-2026-${expSeq}`;
+        const expMethod: 'Virement' | 'MVola' | 'Orange Money' | 'Airtel Money' | 'Espèces' =
+          dist.paymentMethod && dist.paymentMethod !== 'Nature' ? dist.paymentMethod : 'Espèces';
+
+        org.financeExpenses!.unshift({
+          id: `exp-dist-${Date.now()}`,
+          reference: expRef,
+          label: `${dist.distributionType || 'Don / Dotation'} — ${dist.itemName} (${dist.reference})`,
+          category: 'Activité terrain / MEAL',
+          pcgAccount: EXPENSE_PCG_MAP['Activité terrain / MEAL'],
+          amountMga: totalVal,
+          beneficiary: dist.beneficiaryGroup,
+          paymentMethod: expMethod,
+          paymentReference: dist.paymentReference,
+          expenseDate: today,
+          fundingSourceId: dist.fundingSourceId,
+          fundingSourceTitle: dist.fundingSourceTitle,
+          projectName: dist.projectName,
+          status: 'Payée',
+          createdAt: today,
+        });
+        dist.linkedExpenseRef = expRef;
+
+        appendAuditLog(org, {
+          actorName: access.actorName,
+          actorRole: access.actorRole,
+          serviceName: 'finance-projects-service',
+          action: 'Don / Distribution imputé en Finance PCG 623',
+          resourceRef: `${expRef} · ${dist.reference} · ${totalVal.toLocaleString('fr-FR')} Ar`,
+        });
+      }
+    }
+
     appendAuditLog(org, {
       actorName: access.actorName,
       actorRole: access.actorRole,

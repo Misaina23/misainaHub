@@ -88,7 +88,7 @@ CREATE TABLE hr_svc.employees (
   full_name VARCHAR(160) NOT NULL,
   department VARCHAR(80) NOT NULL,
   job_title VARCHAR(120) NOT NULL,
-  contract_type VARCHAR(24) NOT NULL CHECK (contract_type IN ('CDI', 'CDD', 'Stage', 'Consultant')),
+  contract_type VARCHAR(40) NOT NULL CHECK (contract_type IN ('CDI', 'CDD', 'Stagiaire', 'Stage', 'Fonctionnaire', 'Agent public (ECD/EFA)', 'Consultant')),
   gross_salary_mga BIGINT NOT NULL CHECK (gross_salary_mga >= 0),
   dependents INTEGER NOT NULL DEFAULT 0 CHECK (dependents >= 0),
   cnaps_number VARCHAR(40),
@@ -128,6 +128,79 @@ CREATE TABLE hr_svc.leave_requests (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE hr_svc.attendance_rules (
+  organization_id UUID PRIMARY KEY,
+  schedule_start CHAR(5) NOT NULL DEFAULT '08:00',
+  schedule_end CHAR(5) NOT NULL DEFAULT '17:00',
+  tolerance_minutes INTEGER NOT NULL DEFAULT 15,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE hr_svc.attendance_events (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id UUID NOT NULL,
+  employee_id UUID NOT NULL REFERENCES hr_svc.employees(id) ON DELETE CASCADE,
+  event_type VARCHAR(12) NOT NULL CHECK (event_type IN ('entry', 'exit')),
+  attendance_date DATE NOT NULL,
+  event_time CHAR(5) NOT NULL,
+  recorded_by VARCHAR(160) NOT NULL,
+  source VARCHAR(32) NOT NULL DEFAULT 'Badge / Matricule',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE hr_svc.attendance_records (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id UUID NOT NULL,
+  employee_id UUID NOT NULL REFERENCES hr_svc.employees(id) ON DELETE CASCADE,
+  attendance_date DATE NOT NULL,
+  first_entry CHAR(5),
+  last_exit CHAR(5),
+  worked_minutes INTEGER NOT NULL DEFAULT 0,
+  late_minutes INTEGER NOT NULL DEFAULT 0,
+  overtime_minutes INTEGER NOT NULL DEFAULT 0,
+  status VARCHAR(24) NOT NULL CHECK (status IN ('present', 'late', 'absent', 'on_leave', 'incomplete')),
+  status_label VARCHAR(80) NOT NULL,
+  notes TEXT,
+  UNIQUE (employee_id, attendance_date)
+);
+
+CREATE TABLE hr_svc.hr_contracts (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id UUID NOT NULL,
+  reference VARCHAR(40) NOT NULL,
+  employee_id UUID NOT NULL REFERENCES hr_svc.employees(id) ON DELETE CASCADE,
+  contract_type VARCHAR(40) NOT NULL,
+  public_equivalent_grade VARCHAR(80),
+  start_date DATE NOT NULL,
+  end_date DATE,
+  trial_period_days INTEGER NOT NULL DEFAULT 0,
+  status VARCHAR(32) NOT NULL DEFAULT 'Actif',
+  renewal_count INTEGER NOT NULL DEFAULT 0,
+  termination_reason TEXT,
+  termination_date DATE,
+  handover_to_employee_id UUID REFERENCES hr_svc.employees(id) ON DELETE SET NULL,
+  notes TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE hr_svc.service_assets (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id UUID NOT NULL,
+  asset_code VARCHAR(40) NOT NULL,
+  name VARCHAR(180) NOT NULL,
+  category VARCHAR(48) NOT NULL,
+  serial_or_plate VARCHAR(80),
+  condition VARCHAR(24) NOT NULL DEFAULT 'Bon',
+  return_policy VARCHAR(24) NOT NULL CHECK (return_policy IN ('À rendre', 'Non restituable')),
+  status VARCHAR(40) NOT NULL DEFAULT 'Disponible',
+  assigned_employee_id UUID REFERENCES hr_svc.employees(id) ON DELETE SET NULL,
+  assigned_at DATE,
+  returned_at DATE,
+  linked_inventory_sku VARCHAR(48),
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- ----------------------------------------------------------------------------
 -- 3. SALES, CRM & MOBILE MONEY BILLING SERVICE (sales_svc)
 -- ----------------------------------------------------------------------------
@@ -149,15 +222,49 @@ CREATE TABLE sales_svc.invoices (
   invoice_number VARCHAR(40) NOT NULL UNIQUE,
   client_name VARCHAR(180) NOT NULL,
   client_nif VARCHAR(32),
+  discount_percent NUMERIC(5, 2) DEFAULT 0,
   subtotal_ht_mga BIGINT NOT NULL,
   tva_mga BIGINT NOT NULL,
   total_ttc_mga BIGINT NOT NULL,
   payment_method VARCHAR(32) NOT NULL CHECK (payment_method IN ('MVola', 'Orange Money', 'Airtel Money', 'Virement', 'Espèces')),
   payment_reference VARCHAR(80),
-  status VARCHAR(24) NOT NULL DEFAULT 'pending' CHECK (status IN ('paid', 'pending', 'overdue')),
+  status VARCHAR(24) NOT NULL DEFAULT 'pending' CHECK (status IN ('paid', 'pending', 'overdue', 'cancelled')),
   issued_at DATE NOT NULL DEFAULT CURRENT_DATE,
   due_at DATE NOT NULL,
+  stock_deducted BOOLEAN NOT NULL DEFAULT FALSE,
+  linked_quote_number VARCHAR(40),
+  linked_document_ref VARCHAR(48),
+  project_name VARCHAR(120),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE sales_svc.quotes (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id UUID NOT NULL,
+  quote_number VARCHAR(40) NOT NULL UNIQUE,
+  client_name VARCHAR(180) NOT NULL,
+  client_nif VARCHAR(32),
+  discount_percent NUMERIC(5, 2) DEFAULT 0,
+  subtotal_ht_mga BIGINT NOT NULL,
+  tva_mga BIGINT NOT NULL,
+  total_ttc_mga BIGINT NOT NULL,
+  valid_until DATE NOT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'Brouillon',
+  items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  converted_invoice_number VARCHAR(40),
+  project_name VARCHAR(120),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE sales_svc.invoice_items (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  invoice_id UUID NOT NULL REFERENCES sales_svc.invoices(id) ON DELETE CASCADE,
+  inventory_item_id UUID NOT NULL,
+  sku VARCHAR(48) NOT NULL,
+  name VARCHAR(180) NOT NULL,
+  quantity INTEGER NOT NULL CHECK (quantity > 0),
+  unit_price_mga BIGINT NOT NULL CHECK (unit_price_mga >= 0),
+  line_total_mga BIGINT NOT NULL CHECK (line_total_mga >= 0)
 );
 
 -- ----------------------------------------------------------------------------
@@ -175,6 +282,19 @@ CREATE TABLE inventory_svc.items (
   unit_price_mga BIGINT NOT NULL CHECK (unit_price_mga >= 0),
   supplier_name VARCHAR(140) NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE inventory_svc.stock_movements (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id UUID NOT NULL,
+  inventory_item_id UUID NOT NULL REFERENCES inventory_svc.items(id) ON DELETE CASCADE,
+  sku VARCHAR(48) NOT NULL,
+  movement_type VARCHAR(32) NOT NULL,
+  quantity_delta INTEGER NOT NULL,
+  balance_after INTEGER NOT NULL,
+  reference VARCHAR(120) NOT NULL,
+  actor_name VARCHAR(160) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- ----------------------------------------------------------------------------
@@ -242,14 +362,61 @@ CREATE TABLE finance_svc.meal_learning_logs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE finance_svc.funding_sources (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id UUID NOT NULL,
+  reference VARCHAR(48) NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  funding_type VARCHAR(48) NOT NULL,
+  donor_or_source VARCHAR(160) NOT NULL,
+  project_name VARCHAR(120),
+  pledged_amount_mga BIGINT NOT NULL CHECK (pledged_amount_mga > 0),
+  received_amount_mga BIGINT NOT NULL DEFAULT 0 CHECK (received_amount_mga >= 0),
+  channel VARCHAR(40) NOT NULL DEFAULT 'Virement',
+  payment_reference VARCHAR(64),
+  start_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  end_date DATE,
+  status VARCHAR(32) NOT NULL DEFAULT 'Promis',
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE finance_svc.finance_expenses (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  organization_id UUID NOT NULL,
+  reference VARCHAR(48) NOT NULL,
+  label VARCHAR(200) NOT NULL,
+  category VARCHAR(64) NOT NULL,
+  pcg_account VARCHAR(16) NOT NULL,
+  amount_mga BIGINT NOT NULL CHECK (amount_mga > 0),
+  beneficiary VARCHAR(160) NOT NULL,
+  payment_method VARCHAR(32) NOT NULL,
+  payment_reference VARCHAR(64),
+  expense_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  funding_source_id UUID REFERENCES finance_svc.funding_sources(id) ON DELETE SET NULL,
+  project_name VARCHAR(120),
+  legal_contract_id UUID,
+  status VARCHAR(24) NOT NULL DEFAULT 'Engagée' CHECK (status IN ('Engagée', 'Payée')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE finance_svc.legal_contracts (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   organization_id UUID NOT NULL,
+  reference VARCHAR(48),
+  contract_kind VARCHAR(64),
   title VARCHAR(180) NOT NULL,
   counterparty VARCHAR(160) NOT NULL,
   category VARCHAR(64) NOT NULL,
+  amount_mga BIGINT,
+  start_date DATE,
   expires_at DATE NOT NULL,
-  status VARCHAR(24) NOT NULL CHECK (status IN ('Conforme', 'À renouveler', 'En révision')),
+  project_name VARCHAR(120),
+  funding_source_id UUID REFERENCES finance_svc.funding_sources(id) ON DELETE SET NULL,
+  linked_document_id UUID,
+  linked_document_ref VARCHAR(48),
+  notes TEXT,
+  status VARCHAR(24) NOT NULL CHECK (status IN ('Conforme', 'À renouveler', 'En révision', 'Clôturé')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -311,11 +478,17 @@ CREATE TABLE entraide_svc.trainings (
   title VARCHAR(200) NOT NULL,
   category VARCHAR(80) NOT NULL,
   trainer VARCHAR(140) NOT NULL,
+  trainer_employee_id UUID,
+  trainer_matricule VARCHAR(32),
   session_date DATE NOT NULL,
   location VARCHAR(140) NOT NULL,
   capacity INTEGER NOT NULL DEFAULT 30,
   is_paid BOOLEAN NOT NULL DEFAULT FALSE,
   fee_mga BIGINT NOT NULL DEFAULT 0,
+  project_name VARCHAR(120),
+  meal_indicator_id UUID,
+  meal_indicator_code VARCHAR(48),
+  auto_sync_meal BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -323,9 +496,14 @@ CREATE TABLE entraide_svc.training_enrollments (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   training_id UUID NOT NULL REFERENCES entraide_svc.trainings(id) ON DELETE CASCADE,
   participant_name VARCHAR(160) NOT NULL,
+  participant_type VARCHAR(48) NOT NULL DEFAULT 'Bénéficiaire externe',
+  employee_id UUID,
+  locality VARCHAR(120),
   phone VARCHAR(40),
+  attendance_status VARCHAR(32) NOT NULL DEFAULT 'Inscrit',
   amount_paid_mga BIGINT NOT NULL DEFAULT 0,
   payment_method VARCHAR(32) NOT NULL DEFAULT 'Gratuit',
+  payment_reference VARCHAR(64),
   linked_invoice_number VARCHAR(40),
   enrolled_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -334,6 +512,7 @@ CREATE TABLE entraide_svc.distributions (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   organization_id UUID NOT NULL,
   reference VARCHAR(48) NOT NULL,
+  distribution_type VARCHAR(64),
   item_name VARCHAR(180) NOT NULL,
   category VARCHAR(80) NOT NULL,
   beneficiary_group VARCHAR(160) NOT NULL,
@@ -343,6 +522,17 @@ CREATE TABLE entraide_svc.distributions (
   unit_value_mga BIGINT NOT NULL DEFAULT 0,
   distribution_date DATE NOT NULL,
   status VARCHAR(24) NOT NULL CHECK (status IN ('Planifiée', 'En cours', 'Distribuée')),
+  responsible_employee_id UUID,
+  responsible_name VARCHAR(140),
+  responsible_matricule VARCHAR(32),
+  project_name VARCHAR(120),
+  meal_indicator_id UUID,
+  meal_indicator_code VARCHAR(48),
+  auto_sync_meal BOOLEAN NOT NULL DEFAULT TRUE,
+  funding_source_id UUID,
+  payment_method VARCHAR(32),
+  payment_reference VARCHAR(64),
+  linked_expense_ref VARCHAR(48),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

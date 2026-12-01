@@ -46,7 +46,14 @@ export interface OrgMember {
 export interface OrganizationDirectoryItem {
   id: string;
   name: string;
-  structureType: 'PME' | 'Grande entreprise' | 'Startup' | 'ONG' | 'Association' | 'Indépendant';
+  structureType:
+    | 'PME'
+    | 'Grande entreprise'
+    | 'Startup'
+    | 'Établissement public'
+    | 'ONG'
+    | 'Association'
+    | 'Indépendant';
   city: string;
   nif: string;
   plan: 'gratuit' | 'pro' | 'premium';
@@ -123,19 +130,112 @@ export interface EmployeePayrollEntry {
   breakdown: PayrollBreakdown;
 }
 
+export type HrContractType =
+  | 'CDI'
+  | 'CDD'
+  | 'Stagiaire'
+  | 'Stage'
+  | 'Fonctionnaire'
+  | 'Agent public (ECD/EFA)'
+  | 'Consultant';
+
 export interface Employee {
   id: string;
   matricule: string;
   fullName: string;
   department: string;
   jobTitle: string;
-  contractType: 'CDI' | 'CDD' | 'Stage' | 'Consultant';
+  contractType: HrContractType;
   grossSalaryMga: number;
   dependents: number;
   cnapsNumber: string;
   ostieNumber: string;
   hireDate: string;
   status: 'active' | 'on_leave' | 'inactive';
+}
+
+export interface AttendanceRuleConfig {
+  scheduleStart: string;
+  scheduleEnd: string;
+  toleranceMinutes: number;
+}
+
+export type AttendanceStatusValue = 'present' | 'late' | 'absent' | 'on_leave' | 'incomplete';
+
+export interface AttendanceEvent {
+  id: string;
+  employeeId: string;
+  employeeMatricule: string;
+  employeeName: string;
+  eventType: 'entry' | 'exit';
+  date: string;
+  time: string;
+  occurredAt: string;
+  recordedBy: string;
+  source: 'Badge / Matricule' | 'Manuel';
+}
+
+export interface AttendanceRecord {
+  id: string;
+  employeeId: string;
+  employeeMatricule: string;
+  employeeName: string;
+  date: string;
+  firstEntry: string | null;
+  lastExit: string | null;
+  entryRecordedBy: string | null;
+  exitRecordedBy: string | null;
+  workedMinutes: number;
+  lateMinutes: number;
+  overtimeMinutes: number;
+  status: AttendanceStatusValue;
+  statusLabel: string;
+  notes?: string;
+}
+
+export interface HrContract {
+  id: string;
+  reference: string;
+  employeeId: string;
+  employeeMatricule: string;
+  employeeName: string;
+  contractType: HrContractType;
+  publicEquivalentGrade?: string;
+  startDate: string;
+  endDate?: string;
+  trialPeriodDays: number;
+  status: 'Actif' | 'Période d’essai' | 'En passation' | 'Rupture / Clôturé';
+  renewalCount: number;
+  terminationReason?: string;
+  terminationDate?: string;
+  handoverToEmployeeId?: string;
+  handoverToEmployeeName?: string;
+  notes?: string;
+  updatedAt: string;
+}
+
+export interface ServiceAsset {
+  id: string;
+  assetCode: string;
+  name: string;
+  category:
+    | 'Ordinateur / IT'
+    | 'Moto / Véhicule'
+    | 'Smartphone / Téléphonie'
+    | 'Badge / Clés'
+    | 'Accessoire / Équipement';
+  serialOrPlate?: string;
+  condition: 'Neuf' | 'Bon' | 'Usagé' | 'À réparer';
+  returnPolicy: 'À rendre' | 'Non restituable';
+  status: 'Disponible' | 'Attribué' | 'Restitué' | 'Clôturé (non restituable)';
+  assignedEmployeeId?: string;
+  assignedEmployeeName?: string;
+  assignedEmployeeMatricule?: string;
+  assignedAt?: string;
+  returnedAt?: string;
+  linkedInventorySku?: string;
+  notes?: string;
+  history: Array<{ date: string; action: string; actor: string; note?: string }>;
 }
 
 export interface LeaveRequest {
@@ -151,19 +251,70 @@ export interface LeaveRequest {
   status: 'pending' | 'approved' | 'rejected';
 }
 
+export interface InvoiceLineItem {
+  inventoryItemId: string;
+  sku: string;
+  name: string;
+  quantity: number;
+  unitPriceMga: number;
+  lineTotalMga: number;
+}
+
 export interface Invoice {
   id: string;
   invoiceNumber: string;
   clientName: string;
   clientNif: string;
+  discountPercent?: number;
   subtotalHtMga: number;
   tvaMga: number;
   totalTtcMga: number;
   paymentMethod: 'MVola' | 'Orange Money' | 'Airtel Money' | 'Virement' | 'Espèces';
   paymentReference: string;
-  status: 'paid' | 'pending' | 'overdue';
+  status: 'paid' | 'pending' | 'overdue' | 'cancelled';
   issuedAt: string;
   dueAt: string;
+  items?: InvoiceLineItem[];
+  stockDeducted?: boolean;
+  linkedQuoteNumber?: string;
+  linkedDocumentId?: string;
+  linkedDocumentRef?: string;
+  projectName?: string;
+  notes?: string;
+}
+
+export interface SalesQuote {
+  id: string;
+  quoteNumber: string;
+  clientName: string;
+  clientNif: string;
+  discountPercent?: number;
+  subtotalHtMga: number;
+  tvaMga: number;
+  totalTtcMga: number;
+  validUntil: string;
+  status: 'Brouillon' | 'Envoyé' | 'Accepté' | 'Refusé' | 'Converti en facture';
+  items?: InvoiceLineItem[];
+  convertedInvoiceNumber?: string;
+  linkedLeadId?: string;
+  linkedDocumentId?: string;
+  linkedDocumentRef?: string;
+  projectName?: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface StockMovement {
+  id: string;
+  inventoryItemId: string;
+  sku: string;
+  itemName: string;
+  type: 'Entrée / Réappro' | 'Sortie Vente' | 'Retour Vente' | 'Dotation RH' | 'Retour RH';
+  quantityDelta: number;
+  balanceAfter: number;
+  reference: string;
+  actorName: string;
+  createdAt: string;
 }
 
 export interface CrmLead {
@@ -174,6 +325,7 @@ export interface CrmLead {
   city: string;
   stage: 'Prospection' | 'Qualification' | 'Devis envoyé' | 'Négociation' | 'Gagné';
   estimatedValueMga: number;
+  notes?: string;
 }
 
 export interface InventoryItem {
@@ -232,13 +384,83 @@ export interface MealAccountabilityLog {
   status: 'Ouvert' | 'En traitement' | 'Clôturé';
 }
 
+export type FundingType =
+  | 'Bailleur ONG'
+  | 'Don privé'
+  | 'Subvention publique'
+  | 'Dotation budgétaire'
+  | 'Cotisation / Fonds propres'
+  | 'Autre revenu';
+
+export interface FundingSource {
+  id: string;
+  reference: string;
+  title: string;
+  fundingType: FundingType;
+  donorOrSource: string;
+  projectName?: string;
+  pledgedAmountMga: number;
+  receivedAmountMga: number;
+  channel: 'Virement' | 'MVola' | 'Orange Money' | 'Airtel Money' | 'Espèces' | 'Trésor Public';
+  paymentReference?: string;
+  startDate: string;
+  endDate?: string;
+  status: 'Promis' | 'Reçu partiellement' | 'Encaissé' | 'Clôturé';
+  notes?: string;
+  createdAt: string;
+}
+
+export type ExpenseCategory =
+  | 'Prestataire local'
+  | 'Activité terrain / MEAL'
+  | 'Achat / Logistique'
+  | 'Personnel / Indemnité'
+  | 'Fonctionnement'
+  | 'Fiscalité / Redevance';
+
+export interface FinanceExpense {
+  id: string;
+  reference: string;
+  label: string;
+  category: ExpenseCategory;
+  pcgAccount: string;
+  amountMga: number;
+  beneficiary: string;
+  paymentMethod: 'Virement' | 'MVola' | 'Orange Money' | 'Airtel Money' | 'Espèces';
+  paymentReference?: string;
+  expenseDate: string;
+  fundingSourceId?: string;
+  fundingSourceTitle?: string;
+  projectName?: string;
+  legalContractId?: string;
+  legalContractRef?: string;
+  status: 'Engagée' | 'Payée';
+  createdAt: string;
+}
+
+export type LegalContractKind =
+  | 'Prestataire local'
+  | 'Offre / Appel d’offres'
+  | 'Convention Partenaire'
+  | 'Convention Bailleur / Subvention'
+  | 'Bail / Autre';
+
 export interface LegalContract {
   id: string;
+  reference?: string;
+  contractKind?: LegalContractKind;
   title: string;
   counterparty: string;
   category: string;
+  amountMga?: number;
+  startDate?: string;
   expiresAt: string;
-  status: 'Conforme' | 'À renouveler' | 'En révision';
+  projectName?: string;
+  fundingSourceId?: string;
+  linkedDocumentId?: string;
+  linkedDocumentRef?: string;
+  notes?: string;
+  status: 'Conforme' | 'À renouveler' | 'En révision' | 'Clôturé';
 }
 
 export interface AuditLog {
@@ -271,13 +493,28 @@ export interface DocumentExchangeItem {
   verificationHash?: string;
 }
 
+export type EntraideDistributionType =
+  | 'Don cash (Transfert monétaire)'
+  | 'AGR (Activité Génératrice de Revenus)'
+  | 'Articles scolaires'
+  | 'Semences & Intrants agricoles'
+  | 'Aide alimentaire'
+  | 'Kit Santé / WASH'
+  | 'Autre dotation';
+
 export interface EntraideEnrollment {
   id: string;
   participantName: string;
+  participantType?: 'Bénéficiaire externe' | 'Employé / Personnel RH' | 'Partenaire local';
+  employeeId?: string;
+  employeeMatricule?: string;
+  locality?: string;
   phone: string;
   enrolledAt: string;
+  attendanceStatus?: 'Inscrit' | 'Présent / Certifié' | 'Absent';
   amountPaidMga: number;
   paymentMethod: 'Gratuit' | 'MVola' | 'Orange Money' | 'Airtel Money' | 'Virement' | 'Espèces';
+  paymentReference?: string;
   linkedInvoiceNumber?: string;
 }
 
@@ -286,17 +523,25 @@ export interface EntraideTraining {
   title: string;
   category: string;
   trainer: string;
+  trainerEmployeeId?: string;
+  trainerMatricule?: string;
+  trainerDepartment?: string;
   sessionDate: string;
   location: string;
   capacity: number;
   isPaid: boolean;
   feeMga: number;
+  projectName?: string;
+  mealIndicatorId?: string;
+  mealIndicatorCode?: string;
+  autoSyncMeal?: boolean;
   enrollments: EntraideEnrollment[];
 }
 
 export interface EntraideDistribution {
   id: string;
   reference: string;
+  distributionType?: EntraideDistributionType;
   itemName: string;
   category: string;
   beneficiaryGroup: string;
@@ -306,13 +551,33 @@ export interface EntraideDistribution {
   unitValueMga: number;
   distributionDate: string;
   status: 'Planifiée' | 'En cours' | 'Distribuée';
+  responsibleEmployeeId?: string;
+  responsibleName?: string;
+  responsibleMatricule?: string;
+  projectName?: string;
+  mealIndicatorId?: string;
+  mealIndicatorCode?: string;
+  autoSyncMeal?: boolean;
+  fundingSourceId?: string;
+  fundingSourceTitle?: string;
+  paymentMethod?: 'Nature' | 'Espèces' | 'MVola' | 'Orange Money' | 'Airtel Money' | 'Virement';
+  paymentReference?: string;
+  linkedExpenseRef?: string;
+  mealSynced?: boolean;
 }
 
 export interface ErpStatePayload {
   id: string;
   slug: string;
   name: string;
-  structureType: 'PME' | 'Grande entreprise' | 'Startup' | 'ONG' | 'Association' | 'Indépendant';
+  structureType:
+    | 'PME'
+    | 'Grande entreprise'
+    | 'Startup'
+    | 'Établissement public'
+    | 'ONG'
+    | 'Association'
+    | 'Indépendant';
   city: string;
   nif: string;
   stat: string;
@@ -326,12 +591,21 @@ export interface ErpStatePayload {
   members: OrgMember[];
   employees: Employee[];
   leaves: LeaveRequest[];
+  attendanceRule?: AttendanceRuleConfig;
+  attendanceEvents?: AttendanceEvent[];
+  attendanceRecords?: AttendanceRecord[];
+  hrContracts?: HrContract[];
+  serviceAssets?: ServiceAsset[];
   invoices: Invoice[];
+  quotes?: SalesQuote[];
   leads: CrmLead[];
   inventory: InventoryItem[];
+  stockMovements?: StockMovement[];
   tasks: KanbanTask[];
   mealIndicators?: MealIndicator[];
   mealLogs?: MealAccountabilityLog[];
+  fundingSources?: FundingSource[];
+  financeExpenses?: FinanceExpense[];
   contracts: LegalContract[];
   auditLogs: AuditLog[];
   documents: DocumentExchangeItem[];

@@ -31,6 +31,7 @@ const STRUCTURE_TYPES: StructureType[] = [
   'PME',
   'Grande entreprise',
   'Startup',
+  'Établissement public',
   'Indépendant',
   'ONG',
   'Association',

@@ -241,8 +241,8 @@ export function getLocalizedSelectableModules(lang: AppLang): SelectableErpModul
       description: 'Client & public-sector file exchange, auto first-name signature, and online stamp.',
     },
     entraide: {
-      label: 'Mutual Aid (Training & Grants)',
-      description: 'Free or paid trainings linked directly to Finance and distribution tracking.',
+      label: 'Trainings & Grants / Mutual Aid',
+      description: 'Trainings and CSR, public, or NGO grants/donations linked to Projects, MEAL & Finance.',
     },
   };
   return SELECTABLE_ERP_MODULES.map((m) => ({
@@ -258,6 +258,7 @@ export function getStructureTypeLabel(st: StructureType, lang: AppLang): string 
     PME: 'SME',
     'Grande entreprise': 'Large Enterprise',
     Startup: 'Startup',
+    'Établissement public': 'Public Institution',
     Indépendant: 'Self-Employed',
     ONG: 'NGO',
     Association: 'Association',

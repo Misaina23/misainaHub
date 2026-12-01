@@ -11,7 +11,6 @@ import {
   CreditCard,
   Database,
   FileCheck2,
-  FileText,
   FolderKanban,
   HeartHandshake,
   Info,
@@ -36,7 +35,10 @@ import {
 import { DevMisainaLogo, MhubLogo } from './BrandLogos';
 import { DocumentsSignatureModule } from './DocumentsSignatureModule';
 import { EntraideModule } from './EntraideModule';
+import { FinanceLegalModule } from './FinanceLegalModule';
+import { HrManagementModule } from './HrManagementModule';
 import { computeIndicatorProgress, ProjectsMealModule } from './ProjectsMealModule';
+import { SalesCrmModule, type SalesQuickPrefill } from './SalesCrmModule';
 import { SELECTABLE_ERP_MODULES } from '../data/modules';
 import type {
   EmployeePayrollEntry,
@@ -157,18 +159,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   const [inviteRoleId, setInviteRoleId] = useState('role-sales');
 
   // Module forms state
-  const [showEmpForm, setShowEmpForm] = useState(false);
-  const [empName, setEmpName] = useState('');
-  const [empDept, setEmpDept] = useState('Ventes & CRM');
-  const [empTitle, setEmpTitle] = useState('');
-  const [empGross, setEmpGross] = useState('1200000');
-  const [empDeps, setEmpDeps] = useState('1');
-
-  const [showInvForm, setShowInvForm] = useState(false);
-  const [invClient, setInvClient] = useState('');
-  const [invNif, setInvNif] = useState('3001928400');
-  const [invAmountHt, setInvAmountHt] = useState('1500000');
-  const [invMethod, setInvMethod] = useState<'MVola' | 'Orange Money' | 'Airtel Money' | 'Virement'>('MVola');
+  const [salesQuickPrefill, setSalesQuickPrefill] = useState<SalesQuickPrefill | null>(null);
 
   const [warehouseFilter, setWarehouseFilter] = useState<string>('ALL');
   const [showSkuForm, setShowSkuForm] = useState(false);
@@ -240,13 +231,21 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
 
   const metrics = useMemo(() => {
     if (!erpState) {
-      return { paidRevenue: 0, pendingRevenue: 0, netPayrollTotal: 0, stockValue: 0, lowStockCount: 0 };
+      return {
+        paidRevenue: 0,
+        pendingRevenue: 0,
+        fundingReceivedTotal: 0,
+        expensesPaidTotal: 0,
+        netPayrollTotal: 0,
+        stockValue: 0,
+        lowStockCount: 0,
+      };
     }
     const paidRevenue = erpState.invoices
       .filter((i) => i.status === 'paid')
       .reduce((acc, i) => acc + i.totalTtcMga, 0);
     const pendingRevenue = erpState.invoices
-      .filter((i) => i.status !== 'paid')
+      .filter((i) => i.status === 'pending' || i.status === 'overdue')
       .reduce((acc, i) => acc + i.totalTtcMga, 0);
     const netPayrollTotal = erpState.payrollByEmployee.reduce(
       (acc, p) => acc + p.breakdown.netPayableMga,
@@ -260,7 +259,23 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
       (item) => item.quantityOnHand <= item.reorderThreshold
     ).length;
 
-    return { paidRevenue, pendingRevenue, netPayrollTotal, stockValue, lowStockCount };
+    const fundingReceivedTotal = (erpState.fundingSources || []).reduce(
+      (acc, f) => acc + f.receivedAmountMga,
+      0
+    );
+    const expensesPaidTotal = (erpState.financeExpenses || [])
+      .filter((e) => e.status === 'Payée')
+      .reduce((acc, e) => acc + e.amountMga, 0);
+
+    return {
+      paidRevenue,
+      pendingRevenue,
+      fundingReceivedTotal,
+      expensesPaidTotal,
+      netPayrollTotal,
+      stockValue,
+      lowStockCount,
+    };
   }, [erpState]);
 
   const runAction = async (
@@ -277,33 +292,13 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
     }
   };
 
-  const handleCreateEmployee = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!empName.trim() || !empTitle.trim()) return;
-    await runAction('add-emp', '/api/v1/hr/employees', 'POST', {
-      fullName: empName,
-      department: empDept,
-      jobTitle: empTitle,
-      contractType: 'CDI',
-      grossSalaryMga: Number(empGross),
-      dependents: Number(empDeps),
+  const handleQuickSellFromInventory = (inventoryItemId: string) => {
+    setSalesQuickPrefill({
+      key: Date.now(),
+      inventoryItemId,
+      targetTab: 'invoices',
     });
-    setEmpName('');
-    setEmpTitle('');
-    setShowEmpForm(false);
-  };
-
-  const handleCreateInvoice = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!invClient.trim()) return;
-    await runAction('add-inv', '/api/v1/sales/invoices', 'POST', {
-      clientName: invClient,
-      clientNif: invNif,
-      subtotalHtMga: Number(invAmountHt),
-      paymentMethod: invMethod,
-    });
-    setInvClient('');
-    setShowInvForm(false);
+    onChangeSection('sales');
   };
 
   const handleCreateSku = async (e: React.FormEvent) => {
@@ -644,13 +639,17 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     {(hasModule('sales') || hasModule('finance') || hasModule('entraide')) && (
                       <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5">
                         <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                          {hasModule('sales') ? 'CA Encaissé (TTC)' : 'Recettes Finance (Ariary)'}
+                          {hasModule('sales')
+                            ? 'CA & Financements reçus'
+                            : 'Financements & Recettes (Ariary)'}
                         </div>
                         <div className="mt-2 font-mono text-2xl font-bold text-[#124c2a] dark:text-[#4da46b] tabular-nums">
-                          {formatCompactMga(metrics.paidRevenue)}
+                          {formatCompactMga(metrics.paidRevenue + metrics.fundingReceivedTotal)}
                         </div>
                         <div className="mt-1 text-xs text-[#706052] dark:text-[#ada393]">
-                          En attente : {formatCompactMga(metrics.pendingRevenue)}
+                          {metrics.expensesPaidTotal > 0
+                            ? `Dépenses payées : ${formatCompactMga(metrics.expensesPaidTotal)}`
+                            : `En attente : ${formatCompactMga(metrics.pendingRevenue)}`}
                         </div>
                       </div>
                     )}
@@ -975,372 +974,47 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                 </div>
               )}
 
-              {/* 2. HR & MADAGASCAR PAYROLL */}
+              {/* 2. HR, POINTAGE, CONTRATS & MATÉRIEL DE SERVICE */}
               {activeSection === 'hr' &&
                 (!hasModule('hr') ? (
                   renderModuleDisabled('RH & Paie IRSA')
                 ) : !can('rh_paie', 'read') ? (
                   renderPermissionRestricted('RH & Paie IRSA')
                 ) : (
-                  <div className="space-y-6">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                      <div>
-                        <h2 className="font-display text-xl font-bold">
-                          Ressources humaines &amp; Paie Malgache
-                        </h2>
-                        <p className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-                          Calcul automatique CNaPS (1%/13%), OSTIE (1%/5%), FMFP (1%) et barème IRSA.
-                        </p>
-                      </div>
-                      {can('rh_paie', 'create') ? (
-                        <button
-                          type="button"
-                          onClick={() => setShowEmpForm((v) => !v)}
-                          className="inline-flex items-center gap-2 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-4 py-2 text-xs font-semibold text-[#fefcf4] dark:text-[#1a0b05] cursor-pointer"
-                        >
-                          <Plus className="w-4 h-4" />
-                          Ajouter un employé
-                        </button>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 text-xs text-[#706052]">
-                          <Lock className="w-3.5 h-3.5" /> Lecture seule (rôle {activeRole?.name})
-                        </span>
-                      )}
-                    </div>
-
-                    {showEmpForm && can('rh_paie', 'create') && (
-                      <form
-                        onSubmit={handleCreateEmployee}
-                        className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
-                      >
-                        <div>
-                          <label className="block text-xs font-medium mb-1">Nom complet</label>
-                          <input
-                            required
-                            value={empName}
-                            onChange={(e) => setEmpName(e.target.value)}
-                            placeholder="ex: Rindra Rasoanaivo"
-                            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium mb-1">Département</label>
-                          <input
-                            required
-                            value={empDept}
-                            onChange={(e) => setEmpDept(e.target.value)}
-                            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium mb-1">Poste</label>
-                          <input
-                            required
-                            value={empTitle}
-                            onChange={(e) => setEmpTitle(e.target.value)}
-                            placeholder="ex: Développeur Full-Stack"
-                            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium mb-1">Brut (Ar) &amp; Charge</label>
-                          <div className="flex gap-2">
-                            <input
-                              type="number"
-                              min={250000}
-                              value={empGross}
-                              onChange={(e) => setEmpGross(e.target.value)}
-                              className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-2.5 py-2 text-sm font-mono"
-                            />
-                            <input
-                              type="number"
-                              min={0}
-                              max={10}
-                              value={empDeps}
-                              onChange={(e) => setEmpDeps(e.target.value)}
-                              className="w-16 rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-2 py-2 text-sm font-mono"
-                              title="Personnes à charge"
-                            />
-                          </div>
-                        </div>
-                        <button
-                          type="submit"
-                          disabled={busyAction === 'add-emp'}
-                          className="rounded-lg bg-[#124c2a] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
-                        >
-                          Enregistrer
-                        </button>
-                      </form>
-                    )}
-
-                    <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] overflow-x-auto">
-                      <table className="w-full text-xs sm:text-sm text-left">
-                        <thead>
-                          <tr className="border-b border-[#e9e2d4] dark:border-white/10 bg-[#fcf7e8] dark:bg-[#18120e] text-[#706052] dark:text-[#ada393]">
-                            <th className="px-4 py-3 font-medium">Matricule</th>
-                            <th className="px-4 py-3 font-medium">Collaborateur</th>
-                            <th className="px-4 py-3 font-medium">Département · Poste</th>
-                            <th className="px-4 py-3 font-medium text-right">Brut MGA</th>
-                            <th className="px-4 py-3 font-medium text-right">IRSA</th>
-                            <th className="px-4 py-3 font-medium text-right">Net à payer</th>
-                            <th className="px-4 py-3 font-medium text-right">Bulletin</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
-                          {erpState.employees.map((emp) => {
-                            const pay = erpState.payrollByEmployee.find(
-                              (p) => p.employeeId === emp.id
-                            );
-                            return (
-                              <tr key={emp.id} className="hover:bg-[#fcf7e8]/50 dark:hover:bg-white/[0.02]">
-                                <td className="px-4 py-3 font-mono font-semibold">{emp.matricule}</td>
-                                <td className="px-4 py-3 font-medium">{emp.fullName}</td>
-                                <td className="px-4 py-3 text-[#706052] dark:text-[#ada393]">
-                                  {emp.department} · {emp.jobTitle}
-                                </td>
-                                <td className="px-4 py-3 text-right font-mono tabular-nums">
-                                  {formatMga(emp.grossSalaryMga)}
-                                </td>
-                                <td className="px-4 py-3 text-right font-mono tabular-nums text-[#c2400c] dark:text-[#ef6c22]">
-                                  {pay ? formatMga(pay.breakdown.irsaNetMga) : '—'}
-                                </td>
-                                <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-[#124c2a] dark:text-[#4da46b]">
-                                  {pay ? formatMga(pay.breakdown.netPayableMga) : '—'}
-                                </td>
-                                <td className="px-4 py-3 text-right">
-                                  {pay && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setSelectedPayslip(pay)}
-                                      className="inline-flex items-center gap-1 font-semibold text-xs text-[#24180f] dark:text-[#f6f2e7] underline underline-offset-4 cursor-pointer"
-                                    >
-                                      <FileText className="w-3.5 h-3.5" />
-                                      Bulletin
-                                    </button>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
+                  <HrManagementModule
+                    erpState={erpState}
+                    activeRoleName={activeRole?.name || 'Membre'}
+                    hasInventoryModule={hasModule('inventory')}
+                    canCreate={can('rh_paie', 'create')}
+                    canUpdate={can('rh_paie', 'update')}
+                    busyAction={busyAction}
+                    onRunAction={runAction}
+                    onSelectPayslip={(entry) => setSelectedPayslip(entry)}
+                  />
                 ))}
 
-              {/* 3. SALES, CRM & MOBILE MONEY */}
+              {/* 3. SALES, QUOTES, CRM & MOBILE MONEY */}
               {activeSection === 'sales' &&
                 (!hasModule('sales') ? (
                   renderModuleDisabled('Ventes & Facturation Ariary')
                 ) : !can('ventes_factures', 'read') ? (
                   renderPermissionRestricted('Ventes & Facturation Ariary')
                 ) : (
-                  <div className="space-y-6">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                      <div>
-                        <h2 className="font-display text-xl font-bold">
-                          Ventes, Facturation Ariary &amp; CRM
-                        </h2>
-                        <p className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-                          Facturation avec TVA 20% automatique et rapprochement MVola, Orange Money &amp; Airtel Money.
-                        </p>
-                      </div>
-                      {can('ventes_factures', 'create') && (
-                        <button
-                          type="button"
-                          onClick={() => setShowInvForm((v) => !v)}
-                          className="inline-flex items-center gap-2 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-4 py-2 text-xs font-semibold text-[#fefcf4] dark:text-[#1a0b05] cursor-pointer"
-                        >
-                          <Plus className="w-4 h-4" />
-                          Nouvelle facture Ariary
-                        </button>
-                      )}
-                    </div>
-
-                    {showInvForm && can('ventes_factures', 'create') && (
-                      <form
-                        onSubmit={handleCreateInvoice}
-                        className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
-                      >
-                        <div>
-                          <label className="block text-xs font-medium mb-1">Client</label>
-                          <input
-                            required
-                            value={invClient}
-                            onChange={(e) => setInvClient(e.target.value)}
-                            placeholder="ex: Telma Entreprise"
-                            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium mb-1">NIF Client</label>
-                          <input
-                            value={invNif}
-                            onChange={(e) => setInvNif(e.target.value)}
-                            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm font-mono"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium mb-1">Montant HT (MGA)</label>
-                          <input
-                            type="number"
-                            min={10000}
-                            value={invAmountHt}
-                            onChange={(e) => setInvAmountHt(e.target.value)}
-                            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm font-mono"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium mb-1">Mode prévu</label>
-                          <select
-                            value={invMethod}
-                            onChange={(e) => setInvMethod(e.target.value as typeof invMethod)}
-                            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
-                          >
-                            <option value="MVola">MVola</option>
-                            <option value="Orange Money">Orange Money</option>
-                            <option value="Airtel Money">Airtel Money</option>
-                            <option value="Virement">Virement bancaire</option>
-                          </select>
-                        </div>
-                        <button
-                          type="submit"
-                          disabled={busyAction === 'add-inv'}
-                          className="rounded-lg bg-[#124c2a] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
-                        >
-                          Émettre (+20% TVA)
-                        </button>
-                      </form>
-                    )}
-
-                    {erpState.invoices.length === 0 ? (
-                      <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-8 text-center text-sm text-[#706052] dark:text-[#ada393]">
-                        Aucune facture dans l’espace {erpState.name}. Cliquez sur « Nouvelle facture Ariary » pour commencer.
-                      </div>
-                    ) : (
-                      <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] overflow-x-auto">
-                        <table className="w-full text-xs sm:text-sm text-left">
-                          <thead>
-                            <tr className="border-b border-[#e9e2d4] dark:border-white/10 bg-[#fcf7e8] dark:bg-[#18120e] text-[#706052] dark:text-[#ada393]">
-                              <th className="px-4 py-3 font-medium">N° Facture</th>
-                              <th className="px-4 py-3 font-medium">Client · NIF</th>
-                              <th className="px-4 py-3 font-medium text-right">HT</th>
-                              <th className="px-4 py-3 font-medium text-right">TVA 20%</th>
-                              <th className="px-4 py-3 font-medium text-right">Total TTC</th>
-                              <th className="px-4 py-3 font-medium">Référence</th>
-                              <th className="px-4 py-3 font-medium text-right">Action</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
-                            {erpState.invoices.map((inv) => (
-                              <tr key={inv.id}>
-                                <td className="px-4 py-3 font-mono font-semibold">{inv.invoiceNumber}</td>
-                                <td className="px-4 py-3">
-                                  <div className="font-medium">{inv.clientName}</div>
-                                  <div className="text-xs font-mono text-[#706052] dark:text-[#ada393]">
-                                    NIF {inv.clientNif}
-                                  </div>
-                                </td>
-                                <td className="px-4 py-3 text-right font-mono tabular-nums">
-                                  {formatMga(inv.subtotalHtMga)}
-                                </td>
-                                <td className="px-4 py-3 text-right font-mono tabular-nums text-[#706052]">
-                                  {formatMga(inv.tvaMga)}
-                                </td>
-                                <td className="px-4 py-3 text-right font-mono font-bold tabular-nums">
-                                  {formatMga(inv.totalTtcMga)}
-                                </td>
-                                <td className="px-4 py-3 font-mono text-xs">
-                                  {inv.paymentMethod} · {inv.paymentReference}
-                                </td>
-                                <td className="px-4 py-3 text-right">
-                                  {inv.status === 'paid' ? (
-                                    <span className="inline-flex items-center gap-1 text-[#124c2a] dark:text-[#4da46b] font-semibold text-xs">
-                                      <CheckCircle2 className="w-3.5 h-3.5" /> Réglée
-                                    </span>
-                                  ) : can('ventes_factures', 'approve') ? (
-                                    <div className="inline-flex items-center gap-1.5">
-                                      {(['MVola', 'Orange Money'] as const).map((m) => (
-                                        <button
-                                          key={m}
-                                          type="button"
-                                          onClick={() =>
-                                            void runAction(
-                                              inv.id,
-                                              `/api/v1/sales/invoices/${inv.id}/pay`,
-                                              'PATCH',
-                                              { paymentMethod: m }
-                                            )
-                                          }
-                                          className="rounded border border-[#e9e2d4] dark:border-white/15 px-2 py-1 text-[11px] font-semibold hover:border-[#c2400c] cursor-pointer whitespace-nowrap"
-                                        >
-                                          {m}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  ) : (
-                                    <span className="inline-flex items-center gap-1 text-xs text-[#706052]">
-                                      <Lock className="w-3 h-3" /> Validation requise
-                                    </span>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    {/* CRM Leads */}
-                    <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4">
-                      <h3 className="font-display text-base font-bold">Pipeline Commercial (CRM)</h3>
-                      {erpState.leads.length === 0 ? (
-                        <p className="text-xs text-[#706052] dark:text-[#ada393]">
-                          Aucun prospect enregistré pour le moment dans cet espace.
-                        </p>
-                      ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                          {erpState.leads.map((lead) => (
-                            <div
-                              key={lead.id}
-                              className="rounded-lg border border-[#e9e2d4] dark:border-white/10 bg-[#fffcf1] dark:bg-[#140e0a] p-4 space-y-3"
-                            >
-                              <div>
-                                <div className="font-semibold text-sm">{lead.companyName}</div>
-                                <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                                  {lead.contactName} · {lead.city} · {lead.phone}
-                                </div>
-                              </div>
-                              <div className="font-mono text-sm font-bold text-[#c2400c] dark:text-[#ef6c22] tabular-nums">
-                                {formatMga(lead.estimatedValueMga)}
-                              </div>
-                              <select
-                                disabled={!can('crm', 'update')}
-                                value={lead.stage}
-                                onChange={(e) =>
-                                  void runAction(
-                                    lead.id,
-                                    `/api/v1/sales/leads/${lead.id}`,
-                                    'PATCH',
-                                    { stage: e.target.value }
-                                  )
-                                }
-                                className="w-full rounded-md border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-2.5 py-1.5 text-xs font-medium disabled:opacity-60"
-                              >
-                                {['Prospection', 'Qualification', 'Devis envoyé', 'Négociation', 'Gagné'].map(
-                                  (st) => (
-                                    <option key={st} value={st}>
-                                      Étape : {st}
-                                    </option>
-                                  )
-                                )}
-                              </select>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  <SalesCrmModule
+                    erpState={erpState}
+                    hasInventoryModule={hasModule('inventory')}
+                    hasDocumentsModule={hasModule('documents')}
+                    canInvoiceRead={can('ventes_factures', 'read')}
+                    canInvoiceCreate={can('ventes_factures', 'create')}
+                    canInvoiceUpdate={can('ventes_factures', 'update')}
+                    canInvoiceApprove={can('ventes_factures', 'approve')}
+                    canCrmCreate={can('crm', 'create')}
+                    canCrmUpdate={can('crm', 'update')}
+                    busyAction={busyAction}
+                    quickPrefill={salesQuickPrefill}
+                    onRunAction={runAction}
+                    onNavigateDocuments={() => onChangeSection('documents')}
+                  />
                 ))}
 
               {/* 4. INVENTORY & PURCHASING */}
@@ -1446,8 +1120,9 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                               <th className="px-4 py-3 font-medium">Article · Fournisseur</th>
                               <th className="px-4 py-3 font-medium">Entrepôt</th>
                               <th className="px-4 py-3 font-medium text-right">Stock</th>
+                              <th className="px-4 py-3 font-medium text-right">Vendus</th>
                               <th className="px-4 py-3 font-medium text-right">Prix unitaire</th>
-                              <th className="px-4 py-3 font-medium text-right">Réappro</th>
+                              <th className="px-4 py-3 font-medium text-right">Actions</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
@@ -1455,6 +1130,9 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                               .filter((i) => warehouseFilter === 'ALL' || i.warehouse === warehouseFilter)
                               .map((item) => {
                                 const isLow = item.quantityOnHand <= item.reorderThreshold;
+                                const soldUnits = (erpState.stockMovements || [])
+                                  .filter((m) => m.inventoryItemId === item.id && m.type === 'Sortie Vente')
+                                  .reduce((acc, m) => acc + Math.abs(m.quantityDelta), 0);
                                 return (
                                   <tr key={item.id}>
                                     <td className="px-4 py-3 font-mono font-semibold">{item.sku}</td>
@@ -1475,34 +1153,89 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                                         {item.quantityOnHand} {isLow ? '(Stock bas)' : ''}
                                       </span>
                                     </td>
+                                    <td className="px-4 py-3 text-right font-mono tabular-nums text-[#706052] dark:text-[#ada393]">
+                                      {soldUnits}
+                                    </td>
                                     <td className="px-4 py-3 text-right font-mono tabular-nums">
                                       {formatMga(item.unitPriceMga)}
                                     </td>
                                     <td className="px-4 py-3 text-right">
-                                      {can('achats_stocks', 'update') ? (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            void runAction(
-                                              item.id,
-                                              `/api/v1/inventory/items/${item.id}/restock`,
-                                              'PATCH',
-                                              { quantity: 10 }
-                                            )
-                                          }
-                                          className="rounded border border-[#e9e2d4] dark:border-white/15 px-2.5 py-1 text-xs font-semibold hover:border-[#c2400c] cursor-pointer"
-                                        >
-                                          +10 unités
-                                        </button>
-                                      ) : (
-                                        <span className="text-xs text-[#706052]">Lecture seule</span>
-                                      )}
+                                      <div className="inline-flex items-center gap-1.5">
+                                        {hasModule('sales') && can('ventes_factures', 'create') && item.quantityOnHand > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleQuickSellFromInventory(item.id)}
+                                            className="rounded bg-[#124c2a] text-white px-2.5 py-1 text-xs font-semibold cursor-pointer"
+                                          >
+                                            Facturer
+                                          </button>
+                                        )}
+                                        {can('achats_stocks', 'update') ? (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void runAction(
+                                                item.id,
+                                                `/api/v1/inventory/items/${item.id}/restock`,
+                                                'PATCH',
+                                                { quantity: 10 }
+                                              )
+                                            }
+                                            className="rounded border border-[#e9e2d4] dark:border-white/15 px-2.5 py-1 text-xs font-semibold hover:border-[#c2400c] cursor-pointer"
+                                          >
+                                            +10 unités
+                                          </button>
+                                        ) : (
+                                          <span className="text-xs text-[#706052]">Lecture seule</span>
+                                        )}
+                                      </div>
                                     </td>
                                   </tr>
                                 );
                               })}
                           </tbody>
                         </table>
+                      </div>
+                    )}
+
+                    {/* Mouvements de stock récents (Achats, Ventes & Dotations) */}
+                    {(erpState.stockMovements || []).length > 0 && (
+                      <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <h3 className="font-display text-sm font-bold">
+                            Mouvements de stock récents (Réappro, Ventes &amp; Dotations)
+                          </h3>
+                          <span className="font-mono text-xs text-[#706052] dark:text-[#ada393]">
+                            {(erpState.stockMovements || []).length} mouvement(s)
+                          </span>
+                        </div>
+                        <div className="divide-y divide-[#e9e2d4] dark:divide-white/10 text-xs">
+                          {(erpState.stockMovements || []).slice(0, 12).map((mvt) => (
+                            <div key={mvt.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <span className="font-mono font-semibold">{mvt.sku}</span> ·{' '}
+                                <span className="font-medium">{mvt.itemName}</span>
+                                <span className="text-[#706052] dark:text-[#ada393]">
+                                  {' '}· {mvt.type} ({mvt.reference}) par {mvt.actorName}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-3 font-mono tabular-nums">
+                                <span
+                                  className={`font-bold ${
+                                    mvt.quantityDelta > 0
+                                      ? 'text-[#124c2a] dark:text-[#4da46b]'
+                                      : 'text-[#c2400c] dark:text-[#ef6c22]'
+                                  }`}
+                                >
+                                  {mvt.quantityDelta > 0 ? `+${mvt.quantityDelta}` : mvt.quantityDelta}
+                                </span>
+                                <span className="text-[#706052] dark:text-[#ada393]">
+                                  Solde : {mvt.balanceAfter}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1518,151 +1251,37 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                   <ProjectsMealModule
                     erpState={erpState}
                     activeMemberName={activeMember?.fullName || 'Équipe'}
+                    hasFinanceModule={hasModule('finance')}
+                    hasSalesModule={hasModule('sales')}
+                    hasEntraideModule={hasModule('entraide')}
                     canCreate={can('projets_kanban', 'create')}
                     canUpdate={can('projets_kanban', 'update')}
+                    canUpdateFinance={can('finance_juridique', 'update')}
+                    canApproveSales={can('ventes_factures', 'approve')}
                     busyAction={busyAction}
                     onRunAction={runAction}
+                    onNavigateSection={(section) => onChangeSection(section)}
                   />
                 ))}
 
-              {/* 6. FINANCE, LEGAL & AUDIT TRAIL */}
+              {/* 6. FINANCE, FUNDINGS, LEGAL & AUDIT TRAIL */}
               {activeSection === 'finance' &&
                 (!hasModule('finance') ? (
                   renderModuleDisabled('Finance & Juridique')
                 ) : !can('finance_juridique', 'read') ? (
                   renderPermissionRestricted('Finance & Juridique')
                 ) : (
-                <div className="space-y-6">
-                  <div>
-                    <h2 className="font-display text-xl font-bold">
-                      Finance PCG 2005, Juridique &amp; Journal d’audit
-                    </h2>
-                    <p className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-                      Traçabilité immuable des recettes (Ventes &amp; Formations Entraide payantes) et contrats pour l’espace {erpState.name}.
-                    </p>
-                  </div>
-
-                  {/* Finance Ledger / Receipts linked to Sales & Entraide Paid Trainings */}
-                  <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="font-display text-base font-bold flex items-center gap-2">
-                        <CreditCard className="w-4 h-4 text-[#124c2a] dark:text-[#4da46b]" />
-                        Journal des Recettes Ariary (PCG 2005 · Ventes &amp; Entraide)
-                      </h3>
-                      <span className="font-mono text-sm font-bold text-[#124c2a] dark:text-[#4da46b] tabular-nums">
-                        Total encaissé : {formatMga(metrics.paidRevenue)}
-                      </span>
-                    </div>
-                    {erpState.invoices.length === 0 ? (
-                      <p className="text-xs text-[#706052] dark:text-[#ada393]">
-                        Aucune écriture financière enregistrée pour le moment.
-                      </p>
-                    ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-xs sm:text-sm text-left">
-                          <thead>
-                            <tr className="border-b border-[#e9e2d4] dark:border-white/10 text-[#706052] dark:text-[#ada393]">
-                              <th className="py-2 font-medium">Pièce</th>
-                              <th className="py-2 font-medium">Libellé / Source</th>
-                              <th className="py-2 font-medium">Canal</th>
-                              <th className="py-2 font-medium text-right">Montant TTC</th>
-                              <th className="py-2 font-medium text-right">État</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
-                            {erpState.invoices.slice(0, 8).map((inv) => (
-                              <tr key={inv.id}>
-                                <td className="py-2.5 font-mono font-semibold">{inv.invoiceNumber}</td>
-                                <td className="py-2.5">
-                                  <div>{inv.clientName}</div>
-                                  <div className="text-[11px] font-mono text-[#706052] dark:text-[#ada393]">
-                                    {inv.clientNif === 'ENTRAIDE' ? 'Compte 706 · Formation Entraide' : `Compte 701 · NIF ${inv.clientNif}`}
-                                  </div>
-                                </td>
-                                <td className="py-2.5 font-mono text-xs">{inv.paymentMethod} · {inv.paymentReference}</td>
-                                <td className="py-2.5 text-right font-mono font-semibold tabular-nums">
-                                  {formatMga(inv.totalTtcMga)}
-                                </td>
-                                <td className="py-2.5 text-right">
-                                  <span
-                                    className={`text-xs font-semibold ${
-                                      inv.status === 'paid'
-                                        ? 'text-[#124c2a] dark:text-[#4da46b]'
-                                        : 'text-[#c2400c] dark:text-[#ef6c22]'
-                                    }`}
-                                  >
-                                    {inv.status === 'paid' ? 'Encaissée' : 'En attente'}
-                                  </span>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4">
-                      <h3 className="font-display text-base font-bold flex items-center gap-2">
-                        <Scale className="w-4 h-4 text-[#c2400c] dark:text-[#ef6c22]" />
-                        Registre Juridique &amp; Conformité
-                      </h3>
-                      {erpState.contracts.length === 0 ? (
-                        <p className="text-xs text-[#706052] dark:text-[#ada393]">
-                          Aucun contrat juridique archivé dans cet espace.
-                        </p>
-                      ) : (
-                        <div className="divide-y divide-[#e9e2d4] dark:divide-white/10 text-xs sm:text-sm">
-                          {erpState.contracts.map((c) => (
-                            <div key={c.id} className="py-3 flex items-center justify-between gap-3">
-                              <div>
-                                <div className="font-semibold">{c.title}</div>
-                                <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                                  {c.counterparty} · {c.category} · Échéance {c.expiresAt}
-                                </div>
-                              </div>
-                              <span
-                                className={`text-xs font-semibold shrink-0 ${
-                                  c.status === 'Conforme'
-                                    ? 'text-[#124c2a] dark:text-[#4da46b]'
-                                    : 'text-[#c2400c] dark:text-[#ef6c22]'
-                                }`}
-                              >
-                                {c.status}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4">
-                      <h3 className="font-display text-base font-bold flex items-center gap-2">
-                        <ShieldCheck className="w-4 h-4 text-[#124c2a] dark:text-[#4da46b]" />
-                        Journal d’audit de l’organisation
-                      </h3>
-                      <div className="divide-y divide-[#e9e2d4] dark:divide-white/10 text-xs">
-                        {erpState.auditLogs.slice(0, 10).map((log) => (
-                          <div key={log.id} className="py-2.5 flex items-start justify-between gap-3">
-                            <div>
-                              <div className="font-semibold">
-                                {log.action} · <span className="font-mono">{log.resourceRef}</span>
-                              </div>
-                              <div className="text-[#706052] dark:text-[#ada393]">
-                                {log.actorName} ({log.actorRole}) · {log.serviceName}
-                              </div>
-                            </div>
-                            <span className="font-mono text-[11px] text-[#706052] shrink-0">
-                              {log.createdAt}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ))}
+                  <FinanceLegalModule
+                    erpState={erpState}
+                    hasProjectsModule={hasModule('projects')}
+                    hasDocumentsModule={hasModule('documents')}
+                    canCreate={can('finance_juridique', 'create')}
+                    canUpdate={can('finance_juridique', 'update')}
+                    busyAction={busyAction}
+                    onRunAction={runAction}
+                    onNavigateSection={(section) => onChangeSection(section)}
+                  />
+                ))}
 
               {/* 6B. BIG DATA & PREDICTIVE ANALYTICS */}
               {activeSection === 'bigdata' &&

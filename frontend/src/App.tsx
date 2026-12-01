@@ -244,7 +244,14 @@ export default function App() {
     ownerName: string;
     ownerEmail: string;
     ownerPassword: string;
-    structureType: 'PME' | 'Grande entreprise' | 'Startup' | 'ONG' | 'Association' | 'Indépendant';
+    structureType:
+      | 'PME'
+      | 'Grande entreprise'
+      | 'Startup'
+      | 'Établissement public'
+      | 'ONG'
+      | 'Association'
+      | 'Indépendant';
     city: string;
     nif?: string;
     enabledModules: ErpModuleKey[];

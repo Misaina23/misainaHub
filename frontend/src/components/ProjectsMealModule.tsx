@@ -7,9 +7,13 @@ import {
   Edit3,
   FolderKanban,
   Gauge,
+  Landmark,
   MessageSquarePlus,
   Plus,
+  Receipt,
+  Scale,
   Target,
+  Wallet,
 } from 'lucide-react';
 import type {
   ErpStatePayload,
@@ -17,12 +21,18 @@ import type {
   MealAccountabilityLog,
   MealIndicator,
 } from '../types/erp';
+import { formatMga } from '../utils/madagascarTax';
 
 interface ProjectsMealModuleProps {
   erpState: ErpStatePayload;
   activeMemberName: string;
+  hasFinanceModule?: boolean;
+  hasSalesModule?: boolean;
+  hasEntraideModule?: boolean;
   canCreate: boolean;
   canUpdate: boolean;
+  canUpdateFinance?: boolean;
+  canApproveSales?: boolean;
   busyAction: string | null;
   onRunAction: (
     key: string,
@@ -30,9 +40,10 @@ interface ProjectsMealModuleProps {
     method: 'POST' | 'PATCH',
     body: Record<string, unknown>
   ) => Promise<void>;
+  onNavigateSection?: (section: 'finance' | 'sales' | 'entraide') => void;
 }
 
-type MealTab = 'indicators' | 'kanban' | 'learning';
+type MealTab = 'indicators' | 'kanban' | 'learning' | 'budget';
 
 export function computeIndicatorProgress(ind: MealIndicator): number {
   const span = ind.targetValue - ind.baselineValue;
@@ -46,13 +57,27 @@ export function computeIndicatorProgress(ind: MealIndicator): number {
 export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
   erpState,
   activeMemberName,
+  hasFinanceModule = true,
+  hasSalesModule = true,
+  hasEntraideModule = true,
   canCreate,
   canUpdate,
+  canUpdateFinance = false,
+  canApproveSales = false,
   busyAction,
   onRunAction,
+  onNavigateSection,
 }) => {
   const [activeTab, setActiveTab] = useState<MealTab>('indicators');
   const [projectFilter, setProjectFilter] = useState<string>('ALL');
+
+  // Inline payment / tranche state inside Budget tab
+  const [trancheFundId, setTrancheFundId] = useState<string | null>(null);
+  const [trancheAmt, setTrancheAmt] = useState('');
+  const [tranchePayRef, setTranchePayRef] = useState('');
+  const [invPayMethod, setInvPayMethod] = useState<Record<string, 'MVola' | 'Orange Money' | 'Airtel Money' | 'Virement' | 'Espèces'>>({});
+  const [invPayRef, setInvPayRef] = useState<Record<string, string>>({});
+  const [expPayRef, setExpPayRef] = useState<Record<string, string>>({});
 
   // New MEAL indicator form
   const [showIndicatorForm, setShowIndicatorForm] = useState(false);
@@ -93,14 +118,48 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
   const indicators = erpState.mealIndicators || [];
   const mealLogs = erpState.mealLogs || [];
   const tasks = erpState.tasks || [];
+  const fundingSources = erpState.fundingSources || [];
+  const financeExpenses = erpState.financeExpenses || [];
+  const contracts = erpState.contracts || [];
+  const invoices = erpState.invoices || [];
+  const trainings = erpState.trainings || [];
+  const distributions = erpState.distributions || [];
 
   const projectNames = useMemo(() => {
     const names = new Set<string>();
     indicators.forEach((i) => names.add(i.projectName));
     tasks.forEach((t) => names.add(t.projectName));
     mealLogs.forEach((l) => names.add(l.projectName));
+    fundingSources.forEach((f) => {
+      if (f.projectName) names.add(f.projectName);
+    });
+    financeExpenses.forEach((e) => {
+      if (e.projectName) names.add(e.projectName);
+    });
+    contracts.forEach((c) => {
+      if (c.projectName) names.add(c.projectName);
+    });
+    invoices.forEach((inv) => {
+      if (inv.projectName) names.add(inv.projectName);
+    });
+    trainings.forEach((t) => {
+      if (t.projectName) names.add(t.projectName);
+    });
+    distributions.forEach((d) => {
+      if (d.projectName) names.add(d.projectName);
+    });
     return Array.from(names);
-  }, [indicators, tasks, mealLogs]);
+  }, [
+    indicators,
+    tasks,
+    mealLogs,
+    fundingSources,
+    financeExpenses,
+    contracts,
+    invoices,
+    trainings,
+    distributions,
+  ]);
 
   const filteredIndicators = useMemo(
     () =>
@@ -122,6 +181,62 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
         : mealLogs.filter((l) => l.projectName === projectFilter),
     [mealLogs, projectFilter]
   );
+
+  const projectBudgetData = useMemo(() => {
+    const matchProject = (p?: string) =>
+      projectFilter === 'ALL' ? Boolean(p && p.trim()) : p === projectFilter;
+
+    const fundings = fundingSources.filter((f) => matchProject(f.projectName));
+    const expenses = financeExpenses.filter((e) => matchProject(e.projectName));
+    const projContracts = contracts.filter((c) => matchProject(c.projectName));
+    const projInvoices = invoices.filter(
+      (i) => i.status !== 'cancelled' && matchProject(i.projectName)
+    );
+    const projDistributions = distributions.filter((d) => matchProject(d.projectName));
+    const projTrainings = trainings.filter((t) => matchProject(t.projectName));
+
+    const pledgedMga = fundings.reduce((s, f) => s + f.pledgedAmountMga, 0);
+    const receivedFundingMga = fundings.reduce((s, f) => s + f.receivedAmountMga, 0);
+    const paidSalesMga = projInvoices
+      .filter((i) => i.status === 'paid')
+      .reduce((s, i) => s + i.totalTtcMga, 0);
+    const pendingSalesMga = projInvoices
+      .filter((i) => i.status !== 'paid')
+      .reduce((s, i) => s + i.totalTtcMga, 0);
+    const paidExpensesMga = expenses
+      .filter((e) => e.status === 'Payée')
+      .reduce((s, e) => s + e.amountMga, 0);
+    const engagedExpensesMga = expenses
+      .filter((e) => e.status === 'Engagée')
+      .reduce((s, e) => s + e.amountMga, 0);
+    const netBalanceMga = receivedFundingMga + paidSalesMga - paidExpensesMga;
+
+    return {
+      fundings,
+      expenses,
+      projContracts,
+      projInvoices,
+      projDistributions,
+      projTrainings,
+      pledgedMga,
+      receivedFundingMga,
+      paidSalesMga,
+      pendingSalesMga,
+      paidExpensesMga,
+      engagedExpensesMga,
+      netBalanceMga,
+      totalLinkedItems:
+        fundings.length + expenses.length + projInvoices.length + projContracts.length,
+    };
+  }, [
+    projectFilter,
+    fundingSources,
+    financeExpenses,
+    contracts,
+    invoices,
+    distributions,
+    trainings,
+  ]);
 
   const mealStats = useMemo(() => {
     const totalInd = filteredIndicators.length;
@@ -220,12 +335,18 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
 
   return (
     <div className="space-y-6">
+      <datalist id="misainahub-meal-projects">
+        {projectNames.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+
       {/* Section Header — keep title intact per user requirement */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h2 className="font-display text-xl font-bold">Projets, Sprints &amp; Kanban</h2>
           <p className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-            Suivi-Évaluation MEAL (Indicateurs, Baseline, Cibles, Redevabilité &amp; Apprentissage) dans l’espace {erpState.name}.
+            Suivi-Évaluation MEAL, Budget, Paiements &amp; Contrats par projet dans l’espace {erpState.name}.
           </p>
         </div>
 
@@ -330,6 +451,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
             { id: 'indicators', label: `Cadre MEAL, Baseline & Cibles (${filteredIndicators.length})` },
             { id: 'kanban', label: `Activités Kanban (${filteredTasks.length})` },
             { id: 'learning', label: `Redevabilité & Apprentissage (${filteredLogs.length})` },
+            { id: 'budget', label: `Budget, Paiements & Contrats (${projectBudgetData.totalLinkedItems})` },
           ] as const
         ).map((tab) => {
           const active = activeTab === tab.id;
@@ -973,6 +1095,465 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB 4: PROJECT BUDGET, PAYMENTS & LEGAL CONTRACTS */}
+      {activeTab === 'budget' && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-[#706052] dark:text-[#ada393]">
+              Consolidation financière et paiements{' '}
+              <strong>
+                {projectFilter === 'ALL' ? 'de tous les projets rattachés' : `du projet « ${projectFilter} »`}
+              </strong>{' '}
+              (en Ariary).
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {hasFinanceModule && onNavigateSection && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection('finance')}
+                  className="rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-1.5 text-xs font-semibold hover:border-[#c2400c] cursor-pointer"
+                >
+                  Finance &amp; Juridique →
+                </button>
+              )}
+              {hasSalesModule && onNavigateSection && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection('sales')}
+                  className="rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-1.5 text-xs font-semibold hover:border-[#c2400c] cursor-pointer"
+                >
+                  Ventes &amp; Devis →
+                </button>
+              )}
+              {hasEntraideModule && onNavigateSection && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection('entraide')}
+                  className="rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-1.5 text-xs font-semibold hover:border-[#c2400c] cursor-pointer"
+                >
+                  Formations &amp; Dons →
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Financial KPIs for Selected Project */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-4">
+              <div className="flex items-center justify-between text-xs text-[#706052] dark:text-[#ada393]">
+                <span>Financements reçus</span>
+                <Landmark className="w-4 h-4 text-[#124c2a] dark:text-[#4da46b]" />
+              </div>
+              <div className="mt-1.5 font-mono text-xl font-bold text-[#124c2a] dark:text-[#4da46b] tabular-nums">
+                {formatMga(projectBudgetData.receivedFundingMga)}
+              </div>
+              <div className="mt-1 text-[11px] text-[#706052] dark:text-[#ada393]">
+                Sur {formatMga(projectBudgetData.pledgedMga)} conventionnés
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-4">
+              <div className="flex items-center justify-between text-xs text-[#706052] dark:text-[#ada393]">
+                <span>Recettes Ventes &amp; Formations</span>
+                <Wallet className="w-4 h-4 text-[#124c2a] dark:text-[#4da46b]" />
+              </div>
+              <div className="mt-1.5 font-mono text-xl font-bold tabular-nums">
+                {formatMga(projectBudgetData.paidSalesMga)}
+              </div>
+              <div className="mt-1 text-[11px] text-[#706052] dark:text-[#ada393]">
+                En attente : {formatMga(projectBudgetData.pendingSalesMga)}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-4">
+              <div className="flex items-center justify-between text-xs text-[#706052] dark:text-[#ada393]">
+                <span>Dépenses &amp; Dons payés</span>
+                <Receipt className="w-4 h-4 text-[#c2400c] dark:text-[#ef6c22]" />
+              </div>
+              <div className="mt-1.5 font-mono text-xl font-bold text-[#c2400c] dark:text-[#ef6c22] tabular-nums">
+                {formatMga(projectBudgetData.paidExpensesMga)}
+              </div>
+              <div className="mt-1 text-[11px] text-[#706052] dark:text-[#ada393]">
+                Engagé : {formatMga(projectBudgetData.engagedExpensesMga)}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-4">
+              <div className="flex items-center justify-between text-xs text-[#706052] dark:text-[#ada393]">
+                <span>Solde net du projet</span>
+                <Scale className="w-4 h-4 text-[#24180f] dark:text-[#f6f2e7]" />
+              </div>
+              <div
+                className={`mt-1.5 font-mono text-xl font-bold tabular-nums ${
+                  projectBudgetData.netBalanceMga >= 0
+                    ? 'text-[#124c2a] dark:text-[#4da46b]'
+                    : 'text-[#c6001e]'
+                }`}
+              >
+                {formatMga(projectBudgetData.netBalanceMga)}
+              </div>
+              <div className="mt-1 text-[11px] text-[#706052] dark:text-[#ada393]">
+                {projectBudgetData.projContracts.length} contrat(s) · {projectBudgetData.projDistributions.length} don(s)/dist.
+              </div>
+            </div>
+          </div>
+
+          {/* 1. Fundings & Tranche Receipts */}
+          <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
+            <h3 className="font-display text-base font-bold flex items-center gap-2">
+              <Landmark className="w-4 h-4 text-[#124c2a] dark:text-[#4da46b]" />
+              Financements, Subventions &amp; Dons affectés ({projectBudgetData.fundings.length})
+            </h3>
+            {projectBudgetData.fundings.length === 0 ? (
+              <p className="text-xs text-[#706052] dark:text-[#ada393]">
+                Aucun financement rattaché à ce projet. Vous pouvez lier un financement bailleur, don ou subvention depuis Finance &amp; Juridique.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                {projectBudgetData.fundings.map((f) => (
+                  <div key={f.id} className="py-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-mono font-semibold text-[#706052]">{f.reference}</span>
+                          <span className="font-semibold text-sm">{f.title}</span>
+                          {f.projectName && (
+                            <span className="rounded bg-[#124c2a]/10 dark:bg-[#4da46b]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#124c2a] dark:text-[#4da46b]">
+                              {f.projectName}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[#706052] dark:text-[#ada393]">
+                          {f.donorOrSource} · {f.fundingType} · Canal {f.channel}
+                          {f.paymentReference ? ` · Réf. ${f.paymentReference}` : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="text-right font-mono text-xs tabular-nums">
+                          <div className="font-bold text-[#124c2a] dark:text-[#4da46b]">
+                            {formatMga(f.receivedAmountMga)} / {formatMga(f.pledgedAmountMga)}
+                          </div>
+                          <div className="text-[11px] text-[#706052]">{f.status}</div>
+                        </div>
+                        {canUpdateFinance && f.status !== 'Clôturé' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTrancheFundId(trancheFundId === f.id ? null : f.id);
+                              setTrancheAmt('');
+                              setTranchePayRef('');
+                            }}
+                            className="rounded border border-[#e9e2d4] dark:border-white/15 px-2.5 py-1 text-xs font-semibold hover:border-[#124c2a] cursor-pointer"
+                          >
+                            + Encaisser tranche
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {trancheFundId === f.id && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const amt = Number(trancheAmt || 0);
+                          if (!Number.isFinite(amt) || amt <= 0) return;
+                          void onRunAction(`prj-tranche-${f.id}`, `/api/v1/finance/fundings/${f.id}`, 'PATCH', {
+                            addReceivedMga: amt,
+                            paymentReference: tranchePayRef.trim() || undefined,
+                          }).then(() => {
+                            setTrancheFundId(null);
+                            setTrancheAmt('');
+                            setTranchePayRef('');
+                          });
+                        }}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <input
+                          type="number"
+                          required
+                          min={1000}
+                          placeholder="Montant tranche (Ar)"
+                          value={trancheAmt}
+                          onChange={(e) => setTrancheAmt(e.target.value)}
+                          className="rounded border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-2.5 py-1 text-xs font-mono"
+                        />
+                        <input
+                          type="text"
+                          maxLength={64}
+                          placeholder="Réf. bordereau / SMS"
+                          value={tranchePayRef}
+                          onChange={(e) => setTranchePayRef(e.target.value)}
+                          className="rounded border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-2.5 py-1 text-xs font-mono"
+                        />
+                        <button
+                          type="submit"
+                          disabled={busyAction === `prj-tranche-${f.id}`}
+                          className="rounded bg-[#124c2a] text-white px-3 py-1 text-xs font-semibold cursor-pointer"
+                        >
+                          Valider
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Project Invoices & Paid Trainings */}
+          <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
+            <h3 className="font-display text-base font-bold flex items-center gap-2">
+              <Wallet className="w-4 h-4 text-[#124c2a] dark:text-[#4da46b]" />
+              Paiements &amp; Recettes rattachés au projet ({projectBudgetData.projInvoices.length})
+            </h3>
+            {projectBudgetData.projInvoices.length === 0 ? (
+              <p className="text-xs text-[#706052] dark:text-[#ada393]">
+                Aucune facture ou formation payante rattachée à ce projet. Sélectionnez un projet lors de la création d’une facture, d’un devis ou d’une formation.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead>
+                    <tr className="border-b border-[#e9e2d4] dark:border-white/10 text-[#706052] dark:text-[#ada393]">
+                      <th className="py-2 font-medium">Pièce</th>
+                      <th className="py-2 font-medium">Client / Participant</th>
+                      <th className="py-2 font-medium">Projet</th>
+                      <th className="py-2 font-medium">Canal &amp; Référence</th>
+                      <th className="py-2 font-medium text-right">Total TTC</th>
+                      <th className="py-2 font-medium text-right">Encaissement</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                    {projectBudgetData.projInvoices.map((inv) => {
+                      const method = invPayMethod[inv.id] || inv.paymentMethod || 'MVola';
+                      return (
+                        <tr key={inv.id}>
+                          <td className="py-2.5 font-mono font-semibold">{inv.invoiceNumber}</td>
+                          <td className="py-2.5">{inv.clientName}</td>
+                          <td className="py-2.5 text-[#124c2a] dark:text-[#4da46b] font-semibold">
+                            {inv.projectName}
+                          </td>
+                          <td className="py-2.5 font-mono">
+                            {inv.paymentMethod} · {inv.paymentReference}
+                          </td>
+                          <td className="py-2.5 text-right font-mono font-bold tabular-nums">
+                            {formatMga(inv.totalTtcMga)}
+                          </td>
+                          <td className="py-2.5 text-right">
+                            {inv.status === 'paid' ? (
+                              <span className="inline-flex items-center gap-1 text-[#124c2a] dark:text-[#4da46b] font-semibold">
+                                <CheckCircle2 className="w-3.5 h-3.5" /> Encaissée
+                              </span>
+                            ) : canApproveSales ? (
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1">
+                                <select
+                                  value={method}
+                                  onChange={(e) =>
+                                    setInvPayMethod((prev) => ({
+                                      ...prev,
+                                      [inv.id]: e.target.value as typeof method,
+                                    }))
+                                  }
+                                  className="rounded border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-1.5 py-1 text-[11px]"
+                                >
+                                  <option value="MVola">MVola</option>
+                                  <option value="Orange Money">Orange Money</option>
+                                  <option value="Airtel Money">Airtel Money</option>
+                                  <option value="Virement">Virement</option>
+                                  <option value="Espèces">Espèces</option>
+                                </select>
+                                <input
+                                  type="text"
+                                  maxLength={64}
+                                  placeholder="Réf. SMS / Bordereau"
+                                  value={invPayRef[inv.id] || ''}
+                                  onChange={(e) =>
+                                    setInvPayRef((prev) => ({ ...prev, [inv.id]: e.target.value }))
+                                  }
+                                  className="w-28 rounded border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-2 py-1 font-mono text-[11px]"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={busyAction === `prj-inv-${inv.id}`}
+                                  onClick={() => {
+                                    const customRef = (invPayRef[inv.id] || '').trim();
+                                    void onRunAction(
+                                      `prj-inv-${inv.id}`,
+                                      `/api/v1/sales/invoices/${inv.id}/pay`,
+                                      'PATCH',
+                                      {
+                                        paymentMethod: method,
+                                        paymentReference: customRef || undefined,
+                                      }
+                                    ).then(() => {
+                                      setInvPayRef((prev) => {
+                                        const next = { ...prev };
+                                        delete next[inv.id];
+                                        return next;
+                                      });
+                                    });
+                                  }}
+                                  className="rounded bg-[#124c2a] text-white px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Encaisser
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[#c2400c]">En attente</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* 3. Project Expenses, Disbursements & Donations */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
+              <h3 className="font-display text-base font-bold flex items-center gap-2">
+                <Receipt className="w-4 h-4 text-[#c2400c] dark:text-[#ef6c22]" />
+                Décaissements &amp; Dons imputés ({projectBudgetData.expenses.length})
+              </h3>
+              {projectBudgetData.expenses.length === 0 ? (
+                <p className="text-xs text-[#706052] dark:text-[#ada393]">
+                  Aucune dépense ou don cash rattaché à ce projet.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#e9e2d4] dark:divide-white/10 text-xs">
+                  {projectBudgetData.expenses.map((exp) => (
+                    <div key={exp.id} className="py-2.5 flex flex-col gap-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-semibold">{exp.label}</div>
+                          <div className="text-[11px] text-[#706052] dark:text-[#ada393]">
+                            {exp.reference} · {exp.beneficiary} · {exp.paymentMethod}
+                            {exp.paymentReference ? ` · ${exp.paymentReference}` : ''}
+                          </div>
+                        </div>
+                        <div className="text-right font-mono font-bold text-[#c2400c] dark:text-[#ef6c22] tabular-nums">
+                          −{formatMga(exp.amountMga)}
+                        </div>
+                      </div>
+                      <div className="flex justify-end">
+                        {exp.status === 'Payée' ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#124c2a] dark:text-[#4da46b]">
+                            <CheckCircle2 className="w-3 h-3" /> Payée
+                          </span>
+                        ) : canUpdateFinance ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              maxLength={64}
+                              placeholder="Réf. SMS / Reçu"
+                              value={expPayRef[exp.id] || ''}
+                              onChange={(e) =>
+                                setExpPayRef((prev) => ({ ...prev, [exp.id]: e.target.value }))
+                              }
+                              className="w-28 rounded border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-2 py-0.5 font-mono text-[11px]"
+                            />
+                            <button
+                              type="button"
+                              disabled={busyAction === `prj-exp-${exp.id}`}
+                              onClick={() => {
+                                const ref = (expPayRef[exp.id] || '').trim();
+                                void onRunAction(
+                                  `prj-exp-${exp.id}`,
+                                  `/api/v1/finance/expenses/${exp.id}`,
+                                  'PATCH',
+                                  { status: 'Payée', paymentReference: ref || undefined }
+                                ).then(() => {
+                                  setExpPayRef((prev) => {
+                                    const next = { ...prev };
+                                    delete next[exp.id];
+                                    return next;
+                                  });
+                                });
+                              }}
+                              className="rounded border border-[#c2400c]/40 px-2 py-0.5 text-[11px] font-semibold text-[#c2400c] cursor-pointer"
+                            >
+                              Marquer Payée
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-[#c2400c]">Engagée</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 4. Contracts & Entraide Operations linked to Project */}
+            <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
+              <h3 className="font-display text-base font-bold flex items-center gap-2">
+                <Scale className="w-4 h-4 text-[#24180f] dark:text-[#f6f2e7]" />
+                Contrats juridiques &amp; Actions terrain ({projectBudgetData.projContracts.length + projectBudgetData.projDistributions.length + projectBudgetData.projTrainings.length})
+              </h3>
+              {projectBudgetData.projContracts.length === 0 &&
+              projectBudgetData.projDistributions.length === 0 &&
+              projectBudgetData.projTrainings.length === 0 ? (
+                <p className="text-xs text-[#706052] dark:text-[#ada393]">
+                  Aucun contrat prestataire/partenaire, formation ou don rattaché à ce projet.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#e9e2d4] dark:divide-white/10 text-xs">
+                  {projectBudgetData.projContracts.map((c) => (
+                    <div key={c.id} className="py-2.5 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold">{c.title}</div>
+                        <div className="text-[11px] text-[#706052] dark:text-[#ada393]">
+                          {c.contractKind || c.category} · {c.counterparty} · Expire {c.expiresAt}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        {c.amountMga ? (
+                          <div className="font-mono font-semibold">{formatMga(c.amountMga)}</div>
+                        ) : null}
+                        <span className="text-[11px] font-semibold text-[#124c2a] dark:text-[#4da46b]">
+                          {c.status}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                  {projectBudgetData.projTrainings.map((t) => (
+                    <div key={t.id} className="py-2.5 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold">Formation · {t.title}</div>
+                        <div className="text-[11px] text-[#706052] dark:text-[#ada393]">
+                          {t.sessionDate} · {t.enrollments.length}/{t.capacity} inscrits
+                          {t.mealIndicatorCode ? ` · MEAL ${t.mealIndicatorCode}` : ''}
+                        </div>
+                      </div>
+                      <span className="font-mono font-semibold text-[#124c2a] dark:text-[#4da46b]">
+                        {t.isPaid ? formatMga(t.feeMga) : 'Gratuite'}
+                      </span>
+                    </div>
+                  ))}
+                  {projectBudgetData.projDistributions.map((d) => (
+                    <div key={d.id} className="py-2.5 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold">{d.distributionType || 'Dotation'} · {d.itemName}</div>
+                        <div className="text-[11px] text-[#706052] dark:text-[#ada393]">
+                          {d.reference} · {d.beneficiaryGroup} · {d.quantityDistributed} {d.unitLabel}
+                          {d.paymentReference ? ` · Réf. ${d.paymentReference}` : ''}
+                        </div>
+                      </div>
+                      <span className="font-mono font-semibold">
+                        {d.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

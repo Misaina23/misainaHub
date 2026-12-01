@@ -10,8 +10,23 @@ import {
   UserPlus,
   Wallet,
 } from 'lucide-react';
-import type { EntraideDistribution, ErpStatePayload } from '../types/erp';
+import type {
+  EntraideDistribution,
+  EntraideDistributionType,
+  EntraideEnrollment,
+  ErpStatePayload,
+} from '../types/erp';
 import { formatCompactMga, formatMga } from '../utils/madagascarTax';
+
+const DISTRIBUTION_TYPES: EntraideDistributionType[] = [
+  'Don cash (Transfert monétaire)',
+  'AGR (Activité Génératrice de Revenus)',
+  'Articles scolaires',
+  'Semences & Intrants agricoles',
+  'Aide alimentaire',
+  'Kit Santé / WASH',
+  'Autre dotation',
+];
 
 interface EntraideModuleProps {
   erpState: ErpStatePayload;
@@ -39,27 +54,67 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
   const [trnTitle, setTrnTitle] = useState('');
   const [trnCategory, setTrnCategory] = useState('Renforcement de capacités');
   const [trnTrainer, setTrnTrainer] = useState('');
+  const [trnTrainerEmpId, setTrnTrainerEmpId] = useState('');
   const [trnLocation, setTrnLocation] = useState(erpState.city || 'Antananarivo');
   const [trnDate, setTrnDate] = useState('2026-12-15');
   const [trnCapacity, setTrnCapacity] = useState('30');
   const [trnIsPaid, setTrnIsPaid] = useState(true);
   const [trnFeeMga, setTrnFeeMga] = useState('50000');
+  const [trnProject, setTrnProject] = useState('');
+  const [trnMealId, setTrnMealId] = useState('');
+  const [trnAutoMeal, setTrnAutoMeal] = useState(true);
 
   // Enrollment state per training
   const [enrollingTrainingId, setEnrollingTrainingId] = useState<string | null>(null);
+  const [partType, setPartType] = useState<NonNullable<EntraideEnrollment['participantType']>>(
+    'Bénéficiaire externe'
+  );
+  const [partEmployeeId, setPartEmployeeId] = useState('');
   const [partName, setPartName] = useState('');
+  const [partLocality, setPartLocality] = useState('');
   const [partPhone, setPartPhone] = useState('+261 34 ');
   const [partMethod, setPartMethod] = useState<'MVola' | 'Orange Money' | 'Airtel Money' | 'Virement' | 'Espèces'>('MVola');
+  const [partPaymentRef, setPartPaymentRef] = useState('');
 
-  // Distribution form state
+  // Distribution / Donation form state
   const [showDistForm, setShowDistForm] = useState(false);
+  const [distType, setDistType] = useState<EntraideDistributionType>('Don cash (Transfert monétaire)');
   const [distItem, setDistItem] = useState('');
-  const [distCategory, setDistCategory] = useState('Soutien communautaire');
+  const [distCategory, setDistCategory] = useState('Soutien communautaire / RSE');
   const [distBeneficiary, setDistBeneficiary] = useState('');
   const [distRegion, setDistRegion] = useState(erpState.city || 'Antananarivo');
   const [distQty, setDistQty] = useState('50');
   const [distUnit, setDistUnit] = useState('kits');
   const [distUnitVal, setDistUnitVal] = useState('25000');
+  const [distProject, setDistProject] = useState('');
+  const [distFundingId, setDistFundingId] = useState('');
+  const [distMealId, setDistMealId] = useState('');
+  const [distAutoMeal, setDistAutoMeal] = useState(true);
+  const [distRespEmpId, setDistRespEmpId] = useState('');
+  const [distPayMethod, setDistPayMethod] = useState<NonNullable<EntraideDistribution['paymentMethod']>>('MVola');
+  const [distPayRef, setDistPayRef] = useState('');
+
+  const knownProjects = useMemo(() => {
+    const set = new Set<string>();
+    (erpState.mealIndicators || []).forEach((m) => set.add(m.projectName));
+    (erpState.tasks || []).forEach((t) => set.add(t.projectName));
+    (erpState.fundingSources || []).forEach((f) => {
+      if (f.projectName) set.add(f.projectName);
+    });
+    (erpState.trainings || []).forEach((t) => {
+      if (t.projectName) set.add(t.projectName);
+    });
+    (erpState.distributions || []).forEach((d) => {
+      if (d.projectName) set.add(d.projectName);
+    });
+    return Array.from(set);
+  }, [
+    erpState.mealIndicators,
+    erpState.tasks,
+    erpState.fundingSources,
+    erpState.trainings,
+    erpState.distributions,
+  ]);
 
   const stats = useMemo(() => {
     const trainings = erpState.trainings || [];
@@ -90,27 +145,41 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
     await onRunAction('add-training', '/api/v1/entraide/trainings', 'POST', {
       title: trnTitle.trim(),
       category: trnCategory.trim(),
-      trainer: trnTrainer.trim(),
+      trainer: trnTrainer.trim() || undefined,
+      trainerEmployeeId: trnTrainerEmpId || undefined,
       sessionDate: trnDate,
       location: trnLocation.trim(),
       capacity: Number(trnCapacity),
       isPaid: trnIsPaid,
       feeMga: trnIsPaid ? Number(trnFeeMga) : 0,
+      projectName: trnProject.trim() || undefined,
+      mealIndicatorId: trnMealId || undefined,
+      autoSyncMeal: trnMealId ? trnAutoMeal : false,
     });
     setTrnTitle('');
     setTrnTrainer('');
+    setTrnTrainerEmpId('');
+    setTrnProject('');
+    setTrnMealId('');
     setShowTrainingForm(false);
   };
 
   const handleEnrollParticipant = async (e: React.FormEvent, trainingId: string) => {
     e.preventDefault();
-    if (!partName.trim()) return;
+    if (!partName.trim() && !partEmployeeId) return;
     await onRunAction(`enroll-${trainingId}`, `/api/v1/entraide/trainings/${trainingId}/enroll`, 'POST', {
       participantName: partName.trim(),
+      participantType: partType,
+      employeeId: partType === 'Employé / Personnel RH' ? partEmployeeId || undefined : undefined,
+      locality: partLocality.trim() || undefined,
       phone: partPhone.trim(),
       paymentMethod: partMethod,
+      paymentReference: partPaymentRef.trim() || undefined,
     });
     setPartName('');
+    setPartEmployeeId('');
+    setPartLocality('');
+    setPartPaymentRef('');
     setEnrollingTrainingId(null);
   };
 
@@ -118,6 +187,7 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
     e.preventDefault();
     if (!distItem.trim() || !distBeneficiary.trim()) return;
     await onRunAction('add-dist', '/api/v1/entraide/distributions', 'POST', {
+      distributionType: distType,
       itemName: distItem.trim(),
       category: distCategory.trim(),
       beneficiaryGroup: distBeneficiary.trim(),
@@ -125,9 +195,17 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
       quantityDistributed: Number(distQty),
       unitLabel: distUnit.trim() || 'unités',
       unitValueMga: Number(distUnitVal),
+      responsibleEmployeeId: distRespEmpId || undefined,
+      projectName: distProject.trim() || undefined,
+      mealIndicatorId: distMealId || undefined,
+      autoSyncMeal: distMealId ? distAutoMeal : false,
+      fundingSourceId: distFundingId || undefined,
+      paymentMethod: distPayMethod,
+      paymentReference: distPayRef.trim() || undefined,
     });
     setDistItem('');
     setDistBeneficiary('');
+    setDistPayRef('');
     setShowDistForm(false);
   };
 
@@ -141,13 +219,19 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
 
   return (
     <div className="space-y-6">
+      <datalist id="misainahub-entraide-projects">
+        {knownProjects.map((p) => (
+          <option key={p} value={p} />
+        ))}
+      </datalist>
+
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-display text-xl font-bold">
-            Entraide — Formations (Gratuites / Payantes) &amp; Distributions
+            Formations &amp; Dons / Entraide (Entreprise, Public &amp; ONG)
           </h2>
           <p className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-            Les inscriptions aux formations payantes génèrent automatiquement une recette et facture Ariary reliée au module Finance.
+            Organisez des formations gratuites ou payantes et des dons/dotations (RSE entreprise, aides publiques ou programmes ONG) reliés aux Projets, MEAL et Finance.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -167,7 +251,7 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3.5 py-2 text-xs font-semibold hover:border-[#c2400c] cursor-pointer whitespace-nowrap"
               >
                 <Truck className="w-3.5 h-3.5" />
-                Nouvelle distribution
+                Nouveau don / dotation
               </button>
             </>
           ) : (
@@ -229,7 +313,9 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
           onSubmit={handleCreateTraining}
           className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4"
         >
-          <h3 className="font-display text-sm font-bold">Créer une session de formation Entraide</h3>
+          <h3 className="font-display text-sm font-bold">
+            Créer une session de formation (Entreprise, Secteur public ou ONG)
+          </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="lg:col-span-2">
               <label className="block text-xs font-medium mb-1">Titre de la formation</label>
@@ -237,12 +323,31 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                 required
                 value={trnTitle}
                 onChange={(e) => setTrnTitle(e.target.value)}
-                placeholder="ex: Initiation comptabilité & gestion coopérative"
+                placeholder="ex: Sécurité au travail / Gestion publique / Coopérative"
                 className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Formateur</label>
+              <label className="block text-xs font-medium mb-1">Formateur (RH ou externe)</label>
+              {erpState.employees.length > 0 ? (
+                <select
+                  value={trnTrainerEmpId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setTrnTrainerEmpId(id);
+                    const emp = erpState.employees.find((em) => em.id === id);
+                    if (emp) setTrnTrainer(emp.fullName);
+                  }}
+                  className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm mb-1.5"
+                >
+                  <option value="">Formateur externe / Saisie libre</option>
+                  {erpState.employees.map((em) => (
+                    <option key={em.id} value={em.id}>
+                      {em.matricule} · {em.fullName}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               <input
                 value={trnTrainer}
                 onChange={(e) => setTrnTrainer(e.target.value)}
@@ -260,7 +365,37 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Projet rattaché (optionnel)</label>
+              <input
+                list="misainahub-entraide-projects"
+                value={trnProject}
+                onChange={(e) => setTrnProject(e.target.value)}
+                placeholder="ex: Programme Formation 2026"
+                className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Indicateur MEAL (optionnel)</label>
+              <select
+                value={trnMealId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setTrnMealId(id);
+                  const ind = (erpState.mealIndicators || []).find((m) => m.id === id);
+                  if (ind && !trnProject) setTrnProject(ind.projectName);
+                }}
+                className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+              >
+                <option value="">Sans synchronisation MEAL</option>
+                {(erpState.mealIndicators || []).map((ind) => (
+                  <option key={ind.id} value={ind.id}>
+                    {ind.code} · {ind.title} ({ind.projectName})
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
               <label className="block text-xs font-medium mb-1">Catégorie</label>
               <input
@@ -278,6 +413,9 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                 className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm font-mono"
               />
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
             <div>
               <label className="block text-xs font-medium mb-1">Tarification</label>
               <select
@@ -285,8 +423,8 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                 onChange={(e) => setTrnIsPaid(e.target.value === 'paid')}
                 className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
               >
-                <option value="paid">Payante (liée à Finance)</option>
-                <option value="free">Gratuite (0 Ar)</option>
+                <option value="paid">Payante (liée à Finance &amp; Projet)</option>
+                <option value="free">Gratuite (0 Ar · Publique / Interne)</option>
               </select>
             </div>
             <div>
@@ -311,6 +449,18 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                 />
               )}
             </div>
+            {trnMealId ? (
+              <label className="inline-flex items-center gap-2 text-xs font-medium pb-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={trnAutoMeal}
+                  onChange={(e) => setTrnAutoMeal(e.target.checked)}
+                />
+                Incrémenter l’indicateur MEAL à chaque certifié
+              </label>
+            ) : (
+              <div />
+            )}
             <button
               type="submit"
               disabled={busyAction === 'add-training'}
@@ -322,34 +472,127 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
         </form>
       )}
 
-      {/* Create Distribution Form */}
+      {/* Create Distribution / Donation Form */}
       {showDistForm && canCreate && (
         <form
           onSubmit={handleCreateDistribution}
           className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4"
         >
-          <h3 className="font-display text-sm font-bold">Planifier une distribution Entraide</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          <h3 className="font-display text-sm font-bold">
+            Planifier un don, une dotation RSE / publique ou une distribution
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Type d’opération</label>
+              <select
+                value={distType}
+                onChange={(e) => {
+                  const nextType = e.target.value as EntraideDistributionType;
+                  setDistType(nextType);
+                  if (nextType === 'Don cash (Transfert monétaire)' && distPayMethod === 'Nature') {
+                    setDistPayMethod('MVola');
+                  }
+                }}
+                className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+              >
+                {DISTRIBUTION_TYPES.map((dt) => (
+                  <option key={dt} value={dt}>
+                    {dt}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="lg:col-span-2">
-              <label className="block text-xs font-medium mb-1">Lots / Articles distribués</label>
+              <label className="block text-xs font-medium mb-1">Objet / Lots / Dotation</label>
               <input
                 required
                 value={distItem}
                 onChange={(e) => setDistItem(e.target.value)}
-                placeholder="ex: Paniers alimentaires & Semences agricoles"
+                placeholder="ex: Bourse scolaire / Don RSE / Kits agricoles"
                 className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Groupe bénéficiaire</label>
+              <label className="block text-xs font-medium mb-1">Bénéficiaire (Personne, École, Entreprise, Commune)</label>
               <input
                 required
                 value={distBeneficiary}
                 onChange={(e) => setDistBeneficiary(e.target.value)}
-                placeholder="ex: 45 familles Fokontany Sud"
+                placeholder="ex: EPP Ambohipo / 30 familles"
                 className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
               />
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Projet rattaché (optionnel)</label>
+              <input
+                list="misainahub-entraide-projects"
+                value={distProject}
+                onChange={(e) => setDistProject(e.target.value)}
+                placeholder="ex: Action RSE / Programme Social"
+                className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Financement / Budget affecté</label>
+              <select
+                value={distFundingId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setDistFundingId(id);
+                  const fund = (erpState.fundingSources || []).find((f) => f.id === id);
+                  if (fund?.projectName && !distProject) setDistProject(fund.projectName);
+                }}
+                className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+              >
+                <option value="">Budget courant / Fonds propres</option>
+                {(erpState.fundingSources || []).map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.reference} · {f.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Indicateur MEAL (optionnel)</label>
+              <select
+                value={distMealId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setDistMealId(id);
+                  const ind = (erpState.mealIndicators || []).find((m) => m.id === id);
+                  if (ind && !distProject) setDistProject(ind.projectName);
+                }}
+                className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+              >
+                <option value="">Sans lien MEAL</option>
+                {(erpState.mealIndicators || []).map((ind) => (
+                  <option key={ind.id} value={ind.id}>
+                    {ind.code} · {ind.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Responsable RH (optionnel)</label>
+              <select
+                value={distRespEmpId}
+                onChange={(e) => setDistRespEmpId(e.target.value)}
+                className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+              >
+                <option value="">Responsable non spécifié</option>
+                {erpState.employees.map((em) => (
+                  <option key={em.id} value={em.id}>
+                    {em.matricule} · {em.fullName}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
             <div>
               <label className="block text-xs font-medium mb-1">Région / Commune</label>
               <input
@@ -359,22 +602,14 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Catégorie</label>
-              <input
-                value={distCategory}
-                onChange={(e) => setDistCategory(e.target.value)}
-                className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
               <label className="block text-xs font-medium mb-1">Quantité &amp; Unité</label>
-              <div className="flex gap-2">
+              <div className="flex gap-1.5">
                 <input
                   type="number"
                   min={1}
                   value={distQty}
                   onChange={(e) => setDistQty(e.target.value)}
-                  className="w-20 rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-2 py-2 text-sm font-mono"
+                  className="w-16 rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-2 py-2 text-sm font-mono"
                 />
                 <input
                   value={distUnit}
@@ -385,7 +620,7 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Valeur unitaire (MGA)</label>
+              <label className="block text-xs font-medium mb-1">Valeur unit. (MGA)</label>
               <input
                 type="number"
                 min={0}
@@ -394,14 +629,54 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                 className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm font-mono"
               />
             </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Canal (Nature / Paiement)</label>
+              <select
+                value={distPayMethod}
+                onChange={(e) =>
+                  setDistPayMethod(
+                    e.target.value as NonNullable<EntraideDistribution['paymentMethod']>
+                  )
+                }
+                className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-2.5 py-2 text-sm"
+              >
+                <option value="MVola">MVola (Finance auto)</option>
+                <option value="Orange Money">Orange Money (Finance auto)</option>
+                <option value="Airtel Money">Airtel Money (Finance auto)</option>
+                <option value="Virement">Virement (Finance auto)</option>
+                <option value="Espèces">Espèces (Finance auto)</option>
+                <option value="Nature">En nature (Matériel)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Réf. SMS / Bordereau</label>
+              <input
+                type="text"
+                maxLength={64}
+                value={distPayRef}
+                onChange={(e) => setDistPayRef(e.target.value)}
+                placeholder="Optionnel"
+                className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm font-mono"
+              />
+            </div>
             <button
               type="submit"
               disabled={busyAction === 'add-dist'}
               className="rounded-lg bg-[#124c2a] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
             >
-              Enregistrer la distribution
+              Enregistrer
             </button>
           </div>
+          {distMealId && (
+            <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
+              <input
+                type="checkbox"
+                checked={distAutoMeal}
+                onChange={(e) => setDistAutoMeal(e.target.checked)}
+              />
+              Incrémenter l’indicateur MEAL dès la clôture de la remise
+            </label>
+          )}
         </form>
       )}
 
@@ -425,12 +700,23 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1">
-                    <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                      {trn.category} · {trn.sessionDate} · {trn.location}
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#706052] dark:text-[#ada393]">
+                      <span>{trn.category} · {trn.sessionDate} · {trn.location}</span>
+                      {trn.projectName && (
+                        <span className="rounded bg-[#124c2a]/10 dark:bg-[#4da46b]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#124c2a] dark:text-[#4da46b]">
+                          Projet : {trn.projectName}
+                        </span>
+                      )}
+                      {trn.mealIndicatorCode && (
+                        <span className="rounded border border-[#e9e2d4] dark:border-white/15 px-1.5 py-0.5 font-mono text-[10px]">
+                          MEAL : {trn.mealIndicatorCode}
+                        </span>
+                      )}
                     </div>
                     <h4 className="font-display text-base font-bold">{trn.title}</h4>
                     <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                      Formateur : {trn.trainer} · {trn.enrollments.length}/{trn.capacity} inscrits
+                      Formateur : {trn.trainer}
+                      {trn.trainerMatricule ? ` (${trn.trainerMatricule})` : ''} · {trn.enrollments.length}/{trn.capacity} inscrits
                     </div>
                   </div>
                   <div className="text-right shrink-0">
@@ -452,21 +738,51 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                 {/* Enrolled Participants */}
                 {trn.enrollments.length > 0 && (
                   <div className="divide-y divide-[#e9e2d4] dark:divide-white/10 border-t border-[#e9e2d4] dark:border-white/10 text-xs">
-                    {trn.enrollments.slice(0, 4).map((enr) => (
-                      <div key={enr.id} className="py-2 flex items-center justify-between gap-2">
+                    {trn.enrollments.slice(0, 6).map((enr) => (
+                      <div key={enr.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <span className="font-semibold">{enr.participantName}</span>
-                          <span className="text-[#706052] dark:text-[#ada393]"> · {enr.phone}</span>
+                          {enr.employeeMatricule && (
+                            <span className="ml-1 font-mono text-[10px] text-[#706052]">
+                              ({enr.employeeMatricule})
+                            </span>
+                          )}
+                          <span className="text-[#706052] dark:text-[#ada393]">
+                            {' '}· {enr.participantType || 'Participant'} · {enr.phone}
+                            {enr.locality ? ` · ${enr.locality}` : ''}
+                          </span>
                         </div>
-                        <div className="font-mono text-[11px] text-right">
+                        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-right">
                           {enr.amountPaidMga > 0 ? (
                             <span className="text-[#124c2a] dark:text-[#4da46b] font-semibold">
                               {formatMga(enr.amountPaidMga)} · {enr.paymentMethod}
+                              {enr.paymentReference ? ` · ${enr.paymentReference}` : ''}
                               {enr.linkedInvoiceNumber ? ` (${enr.linkedInvoiceNumber})` : ''}
                             </span>
                           ) : (
                             <span className="text-[#706052]">Gratuit</span>
                           )}
+                          {enr.attendanceStatus === 'Présent / Certifié' ? (
+                            <span className="rounded bg-[#124c2a]/15 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[#124c2a] dark:text-[#4da46b]">
+                              Certifié
+                            </span>
+                          ) : canUpdate ? (
+                            <button
+                              type="button"
+                              disabled={busyAction === `cert-${enr.id}`}
+                              onClick={() =>
+                                void onRunAction(
+                                  `cert-${enr.id}`,
+                                  `/api/v1/entraide/trainings/${trn.id}/enrollments/${enr.id}`,
+                                  'PATCH',
+                                  { attendanceStatus: 'Présent / Certifié' }
+                                )
+                              }
+                              className="rounded border border-[#e9e2d4] dark:border-white/15 px-1.5 py-0.5 font-sans text-[10px] font-semibold hover:border-[#124c2a] cursor-pointer"
+                            >
+                              Certifier présent
+                            </button>
+                          ) : null}
                         </div>
                       </div>
                     ))}
@@ -480,6 +796,49 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                       onSubmit={(e) => void handleEnrollParticipant(e, trn.id)}
                       className="rounded-lg bg-[#fffcf1] dark:bg-[#140e0a] border border-[#e9e2d4] dark:border-white/10 p-3 space-y-2.5"
                     >
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <select
+                          value={partType}
+                          onChange={(e) => {
+                            const nextType = e.target.value as NonNullable<
+                              EntraideEnrollment['participantType']
+                            >;
+                            setPartType(nextType);
+                            if (nextType !== 'Employé / Personnel RH') setPartEmployeeId('');
+                          }}
+                          className="rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-2.5 py-1.5 text-xs"
+                        >
+                          <option value="Bénéficiaire externe">Bénéficiaire / Public externe</option>
+                          <option value="Employé / Personnel RH">Employé / Personnel RH</option>
+                          <option value="Partenaire local">Partenaire / Entreprise</option>
+                        </select>
+                        {partType === 'Employé / Personnel RH' && erpState.employees.length > 0 ? (
+                          <select
+                            value={partEmployeeId}
+                            onChange={(e) => {
+                              const empId = e.target.value;
+                              setPartEmployeeId(empId);
+                              const found = erpState.employees.find((em) => em.id === empId);
+                              if (found) setPartName(found.fullName);
+                            }}
+                            className="rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-2.5 py-1.5 text-xs"
+                          >
+                            <option value="">Sélectionner un employé RH...</option>
+                            {erpState.employees.map((em) => (
+                              <option key={em.id} value={em.id}>
+                                {em.matricule} · {em.fullName}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            value={partLocality}
+                            onChange={(e) => setPartLocality(e.target.value)}
+                            placeholder="Localité / Organisation (optionnel)"
+                            className="rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-2.5 py-1.5 text-xs"
+                          />
+                        )}
+                      </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <input
                           required
@@ -497,24 +856,37 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         {trn.isPaid ? (
-                          <select
-                            value={partMethod}
-                            onChange={(e) => setPartMethod(e.target.value as typeof partMethod)}
-                            className="rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-2.5 py-1.5 text-xs"
-                          >
-                            <option value="MVola">MVola (Finance auto)</option>
-                            <option value="Orange Money">Orange Money (Finance auto)</option>
-                            <option value="Airtel Money">Airtel Money (Finance auto)</option>
-                            <option value="Espèces">Espèces (Finance auto)</option>
-                            <option value="Virement">Virement (Finance auto)</option>
-                          </select>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              value={partMethod}
+                              onChange={(e) => setPartMethod(e.target.value as typeof partMethod)}
+                              className="rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-2.5 py-1.5 text-xs"
+                            >
+                              <option value="MVola">MVola (Finance auto)</option>
+                              <option value="Orange Money">Orange Money (Finance auto)</option>
+                              <option value="Airtel Money">Airtel Money (Finance auto)</option>
+                              <option value="Espèces">Espèces (Finance auto)</option>
+                              <option value="Virement">Virement (Finance auto)</option>
+                            </select>
+                            <input
+                              type="text"
+                              maxLength={64}
+                              value={partPaymentRef}
+                              onChange={(e) => setPartPaymentRef(e.target.value)}
+                              placeholder="Réf. SMS / Reçu (optionnel)"
+                              className="rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-2.5 py-1.5 text-xs font-mono"
+                            />
+                          </div>
                         ) : (
                           <span className="text-xs text-[#706052]">Inscription gratuite (0 Ar)</span>
                         )}
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setEnrollingTrainingId(null)}
+                            onClick={() => {
+                              setEnrollingTrainingId(null);
+                              setPartPaymentRef('');
+                            }}
                             className="rounded border border-[#e9e2d4] dark:border-white/15 px-2.5 py-1 text-xs cursor-pointer"
                           >
                             Annuler
@@ -532,7 +904,10 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setEnrollingTrainingId(trn.id)}
+                      onClick={() => {
+                        setEnrollingTrainingId(trn.id);
+                        setPartPaymentRef('');
+                      }}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#e9e2d4] dark:border-white/15 px-3 py-1.5 text-xs font-semibold hover:border-[#c2400c] cursor-pointer"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
@@ -551,12 +926,12 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
       <div className="space-y-4">
         <h3 className="font-display text-base font-bold flex items-center gap-2">
           <HeartHandshake className="w-4 h-4 text-[#124c2a] dark:text-[#4da46b]" />
-          Suivi des Distributions &amp; Dotations ({(erpState.distributions || []).length})
+          Suivi des Dons, Dotations RSE/Publiques &amp; Distributions ({(erpState.distributions || []).length})
         </h3>
 
         {(erpState.distributions || []).length === 0 ? (
           <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-8 text-center text-sm text-[#706052] dark:text-[#ada393]">
-            Aucune distribution enregistrée pour le moment.
+            Aucun don ou distribution enregistré pour le moment.
           </div>
         ) : (
           <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] overflow-x-auto">
@@ -564,8 +939,8 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
               <thead>
                 <tr className="border-b border-[#e9e2d4] dark:border-white/10 bg-[#fcf7e8] dark:bg-[#18120e] text-[#706052] dark:text-[#ada393]">
                   <th className="px-4 py-3 font-medium">Référence</th>
-                  <th className="px-4 py-3 font-medium">Lots &amp; Catégorie</th>
-                  <th className="px-4 py-3 font-medium">Bénéficiaire · Région</th>
+                  <th className="px-4 py-3 font-medium">Opération &amp; Projet</th>
+                  <th className="px-4 py-3 font-medium">Bénéficiaire · Canal</th>
                   <th className="px-4 py-3 font-medium text-right">Quantité</th>
                   <th className="px-4 py-3 font-medium text-right">Valeur totale</th>
                   <th className="px-4 py-3 font-medium text-right">État / Action</th>
@@ -574,16 +949,39 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
               <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
                 {(erpState.distributions || []).map((dist) => (
                   <tr key={dist.id}>
-                    <td className="px-4 py-3 font-mono font-semibold">{dist.reference}</td>
+                    <td className="px-4 py-3 font-mono font-semibold">
+                      <div>{dist.reference}</div>
+                      {dist.linkedExpenseRef && (
+                        <div className="text-[10px] text-[#124c2a] dark:text-[#4da46b]">
+                          Finance : {dist.linkedExpenseRef}
+                        </div>
+                      )}
+                    </td>
                     <td className="px-4 py-3">
                       <div className="font-medium">{dist.itemName}</div>
                       <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                        {dist.category} · {dist.distributionDate}
+                        {dist.distributionType || dist.category} · {dist.distributionDate}
+                      </div>
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {dist.projectName && (
+                          <span className="rounded bg-[#124c2a]/10 dark:bg-[#4da46b]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#124c2a] dark:text-[#4da46b]">
+                            {dist.projectName}
+                          </span>
+                        )}
+                        {dist.mealIndicatorCode && (
+                          <span className="rounded border border-[#e9e2d4] dark:border-white/15 px-1.5 py-0.5 font-mono text-[10px]">
+                            MEAL : {dist.mealIndicatorCode}
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="px-4 py-3 text-xs">
                       <div className="font-medium">{dist.beneficiaryGroup}</div>
-                      <div className="text-[#706052] dark:text-[#ada393]">{dist.region}</div>
+                      <div className="text-[#706052] dark:text-[#ada393]">
+                        {dist.region}
+                        {dist.paymentMethod ? ` · ${dist.paymentMethod}` : ''}
+                        {dist.paymentReference ? ` · ${dist.paymentReference}` : ''}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-right font-mono tabular-nums">
                       {dist.quantityDistributed} {dist.unitLabel}

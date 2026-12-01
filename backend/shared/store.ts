@@ -48,19 +48,112 @@ export interface OrgMemberRecord {
   joinedAt: string;
 }
 
+export type HrContractType =
+  | 'CDI'
+  | 'CDD'
+  | 'Stagiaire'
+  | 'Stage'
+  | 'Fonctionnaire'
+  | 'Agent public (ECD/EFA)'
+  | 'Consultant';
+
 export interface EmployeeRecord {
   id: string;
   matricule: string;
   fullName: string;
   department: string;
   jobTitle: string;
-  contractType: 'CDI' | 'CDD' | 'Stage' | 'Consultant';
+  contractType: HrContractType;
   grossSalaryMga: number;
   dependents: number;
   cnapsNumber: string;
   ostieNumber: string;
   hireDate: string;
   status: 'active' | 'on_leave' | 'inactive';
+}
+
+export interface AttendanceRuleConfig {
+  scheduleStart: string;
+  scheduleEnd: string;
+  toleranceMinutes: number;
+}
+
+export type AttendanceStatusValue = 'present' | 'late' | 'absent' | 'on_leave' | 'incomplete';
+
+export interface AttendanceEventRecord {
+  id: string;
+  employeeId: string;
+  employeeMatricule: string;
+  employeeName: string;
+  eventType: 'entry' | 'exit';
+  date: string;
+  time: string;
+  occurredAt: string;
+  recordedBy: string;
+  source: 'Badge / Matricule' | 'Manuel';
+}
+
+export interface AttendanceRecord {
+  id: string;
+  employeeId: string;
+  employeeMatricule: string;
+  employeeName: string;
+  date: string;
+  firstEntry: string | null;
+  lastExit: string | null;
+  entryRecordedBy: string | null;
+  exitRecordedBy: string | null;
+  workedMinutes: number;
+  lateMinutes: number;
+  overtimeMinutes: number;
+  status: AttendanceStatusValue;
+  statusLabel: string;
+  notes?: string;
+}
+
+export interface HrContractRecord {
+  id: string;
+  reference: string;
+  employeeId: string;
+  employeeMatricule: string;
+  employeeName: string;
+  contractType: HrContractType;
+  publicEquivalentGrade?: string;
+  startDate: string;
+  endDate?: string;
+  trialPeriodDays: number;
+  status: 'Actif' | 'Période d’essai' | 'En passation' | 'Rupture / Clôturé';
+  renewalCount: number;
+  terminationReason?: string;
+  terminationDate?: string;
+  handoverToEmployeeId?: string;
+  handoverToEmployeeName?: string;
+  notes?: string;
+  updatedAt: string;
+}
+
+export interface ServiceAssetRecord {
+  id: string;
+  assetCode: string;
+  name: string;
+  category:
+    | 'Ordinateur / IT'
+    | 'Moto / Véhicule'
+    | 'Smartphone / Téléphonie'
+    | 'Badge / Clés'
+    | 'Accessoire / Équipement';
+  serialOrPlate?: string;
+  condition: 'Neuf' | 'Bon' | 'Usagé' | 'À réparer';
+  returnPolicy: 'À rendre' | 'Non restituable';
+  status: 'Disponible' | 'Attribué' | 'Restitué' | 'Clôturé (non restituable)';
+  assignedEmployeeId?: string;
+  assignedEmployeeName?: string;
+  assignedEmployeeMatricule?: string;
+  assignedAt?: string;
+  returnedAt?: string;
+  linkedInventorySku?: string;
+  notes?: string;
+  history: Array<{ date: string; action: string; actor: string; note?: string }>;
 }
 
 export interface LeaveRequestRecord {
@@ -76,19 +169,70 @@ export interface LeaveRequestRecord {
   status: 'pending' | 'approved' | 'rejected';
 }
 
+export interface InvoiceLineItem {
+  inventoryItemId: string;
+  sku: string;
+  name: string;
+  quantity: number;
+  unitPriceMga: number;
+  lineTotalMga: number;
+}
+
 export interface InvoiceRecord {
   id: string;
   invoiceNumber: string;
   clientName: string;
   clientNif: string;
+  discountPercent?: number;
   subtotalHtMga: number;
   tvaMga: number;
   totalTtcMga: number;
   paymentMethod: 'MVola' | 'Orange Money' | 'Airtel Money' | 'Virement' | 'Espèces';
   paymentReference: string;
-  status: 'paid' | 'pending' | 'overdue';
+  status: 'paid' | 'pending' | 'overdue' | 'cancelled';
   issuedAt: string;
   dueAt: string;
+  items?: InvoiceLineItem[];
+  stockDeducted?: boolean;
+  linkedQuoteNumber?: string;
+  linkedDocumentId?: string;
+  linkedDocumentRef?: string;
+  projectName?: string;
+  notes?: string;
+}
+
+export interface SalesQuoteRecord {
+  id: string;
+  quoteNumber: string;
+  clientName: string;
+  clientNif: string;
+  discountPercent?: number;
+  subtotalHtMga: number;
+  tvaMga: number;
+  totalTtcMga: number;
+  validUntil: string;
+  status: 'Brouillon' | 'Envoyé' | 'Accepté' | 'Refusé' | 'Converti en facture';
+  items?: InvoiceLineItem[];
+  convertedInvoiceNumber?: string;
+  linkedLeadId?: string;
+  linkedDocumentId?: string;
+  linkedDocumentRef?: string;
+  projectName?: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface StockMovementRecord {
+  id: string;
+  inventoryItemId: string;
+  sku: string;
+  itemName: string;
+  type: 'Entrée / Réappro' | 'Sortie Vente' | 'Retour Vente' | 'Dotation RH' | 'Retour RH';
+  quantityDelta: number;
+  balanceAfter: number;
+  reference: string;
+  actorName: string;
+  createdAt: string;
 }
 
 export interface CrmLeadRecord {
@@ -99,6 +243,7 @@ export interface CrmLeadRecord {
   city: string;
   stage: 'Prospection' | 'Qualification' | 'Devis envoyé' | 'Négociation' | 'Gagné';
   estimatedValueMga: number;
+  notes?: string;
 }
 
 export interface InventoryItemRecord {
@@ -157,13 +302,83 @@ export interface MealAccountabilityLogRecord {
   status: 'Ouvert' | 'En traitement' | 'Clôturé';
 }
 
+export type FundingType =
+  | 'Bailleur ONG'
+  | 'Don privé'
+  | 'Subvention publique'
+  | 'Dotation budgétaire'
+  | 'Cotisation / Fonds propres'
+  | 'Autre revenu';
+
+export interface FundingSourceRecord {
+  id: string;
+  reference: string;
+  title: string;
+  fundingType: FundingType;
+  donorOrSource: string;
+  projectName?: string;
+  pledgedAmountMga: number;
+  receivedAmountMga: number;
+  channel: 'Virement' | 'MVola' | 'Orange Money' | 'Airtel Money' | 'Espèces' | 'Trésor Public';
+  paymentReference?: string;
+  startDate: string;
+  endDate?: string;
+  status: 'Promis' | 'Reçu partiellement' | 'Encaissé' | 'Clôturé';
+  notes?: string;
+  createdAt: string;
+}
+
+export type ExpenseCategory =
+  | 'Prestataire local'
+  | 'Activité terrain / MEAL'
+  | 'Achat / Logistique'
+  | 'Personnel / Indemnité'
+  | 'Fonctionnement'
+  | 'Fiscalité / Redevance';
+
+export interface FinanceExpenseRecord {
+  id: string;
+  reference: string;
+  label: string;
+  category: ExpenseCategory;
+  pcgAccount: string;
+  amountMga: number;
+  beneficiary: string;
+  paymentMethod: 'Virement' | 'MVola' | 'Orange Money' | 'Airtel Money' | 'Espèces';
+  paymentReference?: string;
+  expenseDate: string;
+  fundingSourceId?: string;
+  fundingSourceTitle?: string;
+  projectName?: string;
+  legalContractId?: string;
+  legalContractRef?: string;
+  status: 'Engagée' | 'Payée';
+  createdAt: string;
+}
+
+export type LegalContractKind =
+  | 'Prestataire local'
+  | 'Offre / Appel d’offres'
+  | 'Convention Partenaire'
+  | 'Convention Bailleur / Subvention'
+  | 'Bail / Autre';
+
 export interface LegalContractRecord {
   id: string;
+  reference?: string;
+  contractKind?: LegalContractKind;
   title: string;
   counterparty: string;
   category: string;
+  amountMga?: number;
+  startDate?: string;
   expiresAt: string;
-  status: 'Conforme' | 'À renouveler' | 'En révision';
+  projectName?: string;
+  fundingSourceId?: string;
+  linkedDocumentId?: string;
+  linkedDocumentRef?: string;
+  notes?: string;
+  status: 'Conforme' | 'À renouveler' | 'En révision' | 'Clôturé';
 }
 
 export interface AuditLogRecord {
@@ -224,13 +439,28 @@ export interface DocumentExchangeRecord {
   verificationHash?: string;
 }
 
+export type EntraideDistributionType =
+  | 'Don cash (Transfert monétaire)'
+  | 'AGR (Activité Génératrice de Revenus)'
+  | 'Articles scolaires'
+  | 'Semences & Intrants agricoles'
+  | 'Aide alimentaire'
+  | 'Kit Santé / WASH'
+  | 'Autre dotation';
+
 export interface EntraideEnrollmentRecord {
   id: string;
   participantName: string;
+  participantType?: 'Bénéficiaire externe' | 'Employé / Personnel RH' | 'Partenaire local';
+  employeeId?: string;
+  employeeMatricule?: string;
+  locality?: string;
   phone: string;
   enrolledAt: string;
+  attendanceStatus?: 'Inscrit' | 'Présent / Certifié' | 'Absent';
   amountPaidMga: number;
   paymentMethod: 'Gratuit' | 'MVola' | 'Orange Money' | 'Airtel Money' | 'Virement' | 'Espèces';
+  paymentReference?: string;
   linkedInvoiceNumber?: string;
 }
 
@@ -239,17 +469,25 @@ export interface EntraideTrainingRecord {
   title: string;
   category: string;
   trainer: string;
+  trainerEmployeeId?: string;
+  trainerMatricule?: string;
+  trainerDepartment?: string;
   sessionDate: string;
   location: string;
   capacity: number;
   isPaid: boolean;
   feeMga: number;
+  projectName?: string;
+  mealIndicatorId?: string;
+  mealIndicatorCode?: string;
+  autoSyncMeal?: boolean;
   enrollments: EntraideEnrollmentRecord[];
 }
 
 export interface EntraideDistributionRecord {
   id: string;
   reference: string;
+  distributionType?: EntraideDistributionType;
   itemName: string;
   category: string;
   beneficiaryGroup: string;
@@ -259,13 +497,33 @@ export interface EntraideDistributionRecord {
   unitValueMga: number;
   distributionDate: string;
   status: 'Planifiée' | 'En cours' | 'Distribuée';
+  responsibleEmployeeId?: string;
+  responsibleName?: string;
+  responsibleMatricule?: string;
+  projectName?: string;
+  mealIndicatorId?: string;
+  mealIndicatorCode?: string;
+  autoSyncMeal?: boolean;
+  fundingSourceId?: string;
+  fundingSourceTitle?: string;
+  paymentMethod?: 'Nature' | 'Espèces' | 'MVola' | 'Orange Money' | 'Airtel Money' | 'Virement';
+  paymentReference?: string;
+  linkedExpenseRef?: string;
+  mealSynced?: boolean;
 }
 
 export interface OrganizationWorkspace {
   id: string;
   slug: string;
   name: string;
-  structureType: 'PME' | 'Grande entreprise' | 'Startup' | 'ONG' | 'Association' | 'Indépendant';
+  structureType:
+    | 'PME'
+    | 'Grande entreprise'
+    | 'Startup'
+    | 'Établissement public'
+    | 'ONG'
+    | 'Association'
+    | 'Indépendant';
   city: string;
   nif: string;
   stat: string;
@@ -279,12 +537,21 @@ export interface OrganizationWorkspace {
   members: OrgMemberRecord[];
   employees: EmployeeRecord[];
   leaves: LeaveRequestRecord[];
+  attendanceRule?: AttendanceRuleConfig;
+  attendanceEvents?: AttendanceEventRecord[];
+  attendanceRecords?: AttendanceRecord[];
+  hrContracts?: HrContractRecord[];
+  serviceAssets?: ServiceAssetRecord[];
   invoices: InvoiceRecord[];
+  quotes?: SalesQuoteRecord[];
   leads: CrmLeadRecord[];
   inventory: InventoryItemRecord[];
+  stockMovements?: StockMovementRecord[];
   tasks: KanbanTaskRecord[];
   mealIndicators: MealIndicatorRecord[];
   mealLogs: MealAccountabilityLogRecord[];
+  fundingSources?: FundingSourceRecord[];
+  financeExpenses?: FinanceExpenseRecord[];
   contracts: LegalContractRecord[];
   auditLogs: AuditLogRecord[];
   documents: DocumentExchangeRecord[];
@@ -320,9 +587,19 @@ export const DEFAULT_MODULES_BY_STRUCTURE: Record<
   OrganizationWorkspace['structureType'],
   ErpModuleKey[]
 > = {
-  PME: ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata', 'documents'],
-  'Grande entreprise': ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata', 'documents'],
+  PME: ['hr', 'sales', 'inventory', 'projects', 'finance', 'bigdata', 'documents', 'entraide'],
+  'Grande entreprise': [
+    'hr',
+    'sales',
+    'inventory',
+    'projects',
+    'finance',
+    'bigdata',
+    'documents',
+    'entraide',
+  ],
   Startup: ['hr', 'sales', 'projects', 'finance', 'bigdata', 'documents'],
+  'Établissement public': ['hr', 'inventory', 'projects', 'finance', 'bigdata', 'documents', 'entraide'],
   ONG: ['hr', 'projects', 'finance', 'bigdata', 'documents', 'entraide'],
   Association: ['hr', 'projects', 'finance', 'documents', 'entraide'],
   Indépendant: ['sales', 'projects', 'finance', 'documents'],
@@ -425,6 +702,10 @@ export function buildDefaultRoles(): OrgRoleDefinition[] {
 export function computeBigDataReport(org: OrganizationWorkspace): BigDataReport {
   const paidInvoices = org.invoices.filter((i) => i.status === 'paid');
   const monthlyPaid = paidInvoices.reduce((s, i) => s + i.totalTtcMga, 0);
+  const receivedFundings = (org.fundingSources || []).reduce((s, f) => s + f.receivedAmountMga, 0);
+  const paidExpenses = (org.financeExpenses || [])
+    .filter((e) => e.status === 'Payée')
+    .reduce((s, e) => s + e.amountMga, 0);
   const pipelineWeighted = Math.round(
     org.leads.reduce((s, l) => s + l.estimatedValueMga * 0.45, 0)
   );
@@ -432,10 +713,19 @@ export function computeBigDataReport(org: OrganizationWorkspace): BigDataReport 
 
   const channelTotals = new Map<string, number>();
   for (const inv of org.invoices) {
+    if (inv.status === 'cancelled') continue;
     channelTotals.set(
       inv.paymentMethod,
       (channelTotals.get(inv.paymentMethod) || 0) + inv.totalTtcMga
     );
+  }
+  for (const fund of org.fundingSources || []) {
+    if (fund.receivedAmountMga > 0) {
+      channelTotals.set(
+        fund.channel,
+        (channelTotals.get(fund.channel) || 0) + fund.receivedAmountMga
+      );
+    }
   }
   const grandTotal = Array.from(channelTotals.values()).reduce((a, b) => a + b, 0) || 1;
   const channelDistribution = Array.from(channelTotals.entries()).map(([channel, totalMga]) => ({
@@ -459,6 +749,14 @@ export function computeBigDataReport(org: OrganizationWorkspace): BigDataReport 
       severity: 'critical',
       domain: 'Trésorerie & Ventes',
       message: `${overdueInvoices.length} facture(s) en retard d’encaissement détectée(s).`,
+    });
+  }
+  const renewingContracts = org.contracts.filter((c) => c.status === 'À renouveler');
+  if (renewingContracts.length > 0) {
+    anomalies.push({
+      severity: 'warning',
+      domain: 'Finance & Juridique',
+      message: `${renewingContracts.length} contrat(s) prestataire/partenaire à renouveler ou échu(s).`,
     });
   }
   const pendingLeaves = org.leaves.filter((l) => l.status === 'pending');
@@ -497,6 +795,8 @@ export function computeBigDataReport(org: OrganizationWorkspace): BigDataReport 
     org.tasks.length * 980 +
     (org.mealIndicators?.length || 0) * 640 +
     (org.mealLogs?.length || 0) * 320 +
+    (org.fundingSources?.length || 0) * 720 +
+    (org.financeExpenses?.length || 0) * 510 +
     org.auditLogs.length * 410 +
     12500;
 
@@ -504,7 +804,7 @@ export function computeBigDataReport(org: OrganizationWorkspace): BigDataReport 
     lastAggregatedAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
     eventsProcessed24h: baseEvents,
     dataVolumeMb: Number((baseEvents * 0.018).toFixed(1)),
-    projectedCashflow90dMga: Math.round(monthlyPaid * 3 + pipelineWeighted),
+    projectedCashflow90dMga: Math.round((monthlyPaid + receivedFundings - paidExpenses) * 3 + pipelineWeighted),
     projectedPayroll90dMga: Math.round(monthlyPayroll * 3),
     anomalyAlerts: anomalies,
     pipelines: [
@@ -743,12 +1043,25 @@ export function createOrganizationWorkspace(input: {
     members: [ownerMember],
     employees: [],
     leaves: [],
+    attendanceRule: {
+      scheduleStart: '08:00',
+      scheduleEnd: '17:00',
+      toleranceMinutes: 15,
+    },
+    attendanceEvents: [],
+    attendanceRecords: [],
+    hrContracts: [],
+    serviceAssets: [],
     invoices: [],
+    quotes: [],
     leads: [],
     inventory: [],
+    stockMovements: [],
     tasks: [],
     mealIndicators: [],
     mealLogs: [],
+    fundingSources: [],
+    financeExpenses: [],
     contracts: [],
     auditLogs: [
       {
@@ -791,4 +1104,170 @@ export function appendAuditLog(
     ...entry,
   });
   org.auditLogs = org.auditLogs.slice(0, 50);
+}
+
+export const DEFAULT_ATTENDANCE_RULE: AttendanceRuleConfig = {
+  scheduleStart: '08:00',
+  scheduleEnd: '17:00',
+  toleranceMinutes: 15,
+};
+
+function parseTimeToMinutes(hhmm: string): number {
+  const parts = String(hhmm || '08:00').split(':');
+  const h = Number(parts[0] || 0);
+  const m = Number(parts[1] || 0);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return 0;
+  return h * 60 + m;
+}
+
+export function ensureHrCollections(org: OrganizationWorkspace): void {
+  if (!org.attendanceRule) {
+    org.attendanceRule = { ...DEFAULT_ATTENDANCE_RULE };
+  }
+  if (!Array.isArray(org.attendanceEvents)) {
+    org.attendanceEvents = [];
+  }
+  if (!Array.isArray(org.attendanceRecords)) {
+    org.attendanceRecords = [];
+  }
+  if (!Array.isArray(org.hrContracts)) {
+    org.hrContracts = [];
+  }
+  if (!Array.isArray(org.serviceAssets)) {
+    org.serviceAssets = [];
+  }
+  if (!Array.isArray(org.stockMovements)) {
+    org.stockMovements = [];
+  }
+  if (!Array.isArray(org.fundingSources)) {
+    org.fundingSources = [];
+  }
+  if (!Array.isArray(org.financeExpenses)) {
+    org.financeExpenses = [];
+  }
+  if (!Array.isArray(org.quotes)) {
+    org.quotes = [];
+  }
+}
+
+export function appendStockMovement(
+  org: OrganizationWorkspace,
+  entry: Omit<StockMovementRecord, 'id' | 'createdAt'>
+): void {
+  if (!Array.isArray(org.stockMovements)) {
+    org.stockMovements = [];
+  }
+  org.stockMovements.unshift({
+    id: `stk-mvt-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+    createdAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
+    ...entry,
+  });
+  org.stockMovements = org.stockMovements.slice(0, 200);
+}
+
+export function recomputeAttendanceForDate(org: OrganizationWorkspace, dateStr: string): number {
+  ensureHrCollections(org);
+  const rule = org.attendanceRule || DEFAULT_ATTENDANCE_RULE;
+  const startMin = parseTimeToMinutes(rule.scheduleStart);
+  const endMin = parseTimeToMinutes(rule.scheduleEnd);
+  const tolerance = Math.max(0, Number(rule.toleranceMinutes || 0));
+
+  const dayEvents = (org.attendanceEvents || []).filter((e) => e.date === dateStr);
+  const remainingRecords = (org.attendanceRecords || []).filter((r) => r.date !== dateStr);
+  const recomputed: AttendanceRecord[] = [];
+
+  for (const emp of org.employees) {
+    if (emp.status === 'inactive') continue;
+
+    const empEvents = dayEvents
+      .filter((e) => e.employeeId === emp.id)
+      .sort((a, b) => a.time.localeCompare(b.time));
+
+    const entries = empEvents.filter((e) => e.eventType === 'entry');
+    const exits = empEvents.filter((e) => e.eventType === 'exit');
+
+    const firstEntryEvt = entries[0] || null;
+    const lastExitEvt = exits.length > 0 ? exits[exits.length - 1] : null;
+
+    const hasApprovedLeave = org.leaves.some(
+      (lv) =>
+        lv.employeeId === emp.id &&
+        lv.status === 'approved' &&
+        lv.startDate <= dateStr &&
+        lv.endDate >= dateStr
+    );
+
+    let status: AttendanceStatusValue = 'absent';
+    let statusLabel = 'Absent';
+    let workedMinutes = 0;
+    let lateMinutes = 0;
+    let overtimeMinutes = 0;
+    let notes: string | undefined;
+
+    if (empEvents.length === 0) {
+      if (hasApprovedLeave || emp.status === 'on_leave') {
+        status = 'on_leave';
+        statusLabel = 'En congé';
+      } else {
+        status = 'absent';
+        statusLabel = 'Absent';
+      }
+    } else if (!firstEntryEvt) {
+      status = 'incomplete';
+      statusLabel = 'Incomplet (sortie sans entrée)';
+      notes = 'Aucune entrée enregistrée avant la sortie.';
+    } else {
+      const arrivalMin = parseTimeToMinutes(firstEntryEvt.time);
+      lateMinutes = Math.max(0, arrivalMin - startMin);
+
+      if (!lastExitEvt) {
+        status = 'incomplete';
+        statusLabel =
+          lateMinutes > tolerance
+            ? `Incomplet · Retard ${lateMinutes} min`
+            : 'Incomplet (sortie manquante)';
+      } else {
+        const exitMin = parseTimeToMinutes(lastExitEvt.time);
+        if (exitMin <= arrivalMin) {
+          status = 'incomplete';
+          statusLabel = 'Incomplet (départ ≤ arrivée)';
+          notes = 'L’heure de sortie doit être postérieure à l’arrivée.';
+        } else {
+          workedMinutes = exitMin - arrivalMin;
+          overtimeMinutes = Math.max(0, exitMin - endMin);
+          if (lateMinutes > tolerance) {
+            status = 'late';
+            statusLabel = `Retard (${lateMinutes} min)`;
+          } else if (lateMinutes > 0) {
+            status = 'present';
+            statusLabel = `À l’heure (tolérance ${lateMinutes} min)`;
+          } else {
+            status = 'present';
+            statusLabel = 'À l’heure';
+          }
+        }
+      }
+    }
+
+    recomputed.push({
+      id: `att-${dateStr}-${emp.id}`,
+      employeeId: emp.id,
+      employeeMatricule: emp.matricule,
+      employeeName: emp.fullName,
+      date: dateStr,
+      firstEntry: firstEntryEvt ? firstEntryEvt.time : null,
+      lastExit: lastExitEvt ? lastExitEvt.time : null,
+      entryRecordedBy: firstEntryEvt ? firstEntryEvt.recordedBy : null,
+      exitRecordedBy: lastExitEvt ? lastExitEvt.recordedBy : null,
+      workedMinutes,
+      lateMinutes,
+      overtimeMinutes,
+      status,
+      statusLabel,
+      notes,
+    });
+  }
+
+  org.attendanceRecords = [...recomputed, ...remainingRecords].slice(0, 500);
+  return recomputed.length;
 }
