@@ -1,0 +1,198 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: misainahub-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${PGDATABASE:-misainahub_erp}
+      POSTGRES_USER: ${PGUSER:-misainahub_app}
+      POSTGRES_PASSWORD: ${PGPASSWORD:-misainahub_secret_2026}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./backend/database/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-misainahub_app} -d ${PGDATABASE:-misainahub_erp}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - misainahub-mesh
+
+  redis:
+    image: redis:7-alpine
+    container_name: misainahub-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    networks:
+      - misainahub-mesh
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.service
+      args:
+        ENTRY_FILE: backend/services/auth-service/index.ts
+    container_name: misainahub-auth-service
+    environment:
+      PORT: 4001
+      STANDALONE_SERVICE: "true"
+      PGHOST: postgres
+      PGDATABASE: ${PGDATABASE:-misainahub_erp}
+      PGUSER: ${PGUSER:-misainahub_app}
+      PGPASSWORD: ${PGPASSWORD:-misainahub_secret_2026}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - misainahub-mesh
+
+  hr-payroll-service:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.service
+      args:
+        ENTRY_FILE: backend/services/hr-payroll-service/index.ts
+    container_name: misainahub-hr-payroll-service
+    environment:
+      PORT: 4002
+      STANDALONE_SERVICE: "true"
+      PGHOST: postgres
+      PGDATABASE: ${PGDATABASE:-misainahub_erp}
+      PGUSER: ${PGUSER:-misainahub_app}
+      PGPASSWORD: ${PGPASSWORD:-misainahub_secret_2026}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - misainahub-mesh
+
+  sales-crm-service:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.service
+      args:
+        ENTRY_FILE: backend/services/sales-crm-service/index.ts
+    container_name: misainahub-sales-crm-service
+    environment:
+      PORT: 4003
+      STANDALONE_SERVICE: "true"
+      PGHOST: postgres
+      PGDATABASE: ${PGDATABASE:-misainahub_erp}
+      PGUSER: ${PGUSER:-misainahub_app}
+      PGPASSWORD: ${PGPASSWORD:-misainahub_secret_2026}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - misainahub-mesh
+
+  inventory-service:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.service
+      args:
+        ENTRY_FILE: backend/services/inventory-service/index.ts
+    container_name: misainahub-inventory-service
+    environment:
+      PORT: 4004
+      STANDALONE_SERVICE: "true"
+      PGHOST: postgres
+      PGDATABASE: ${PGDATABASE:-misainahub_erp}
+      PGUSER: ${PGUSER:-misainahub_app}
+      PGPASSWORD: ${PGPASSWORD:-misainahub_secret_2026}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - misainahub-mesh
+
+  finance-projects-service:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.service
+      args:
+        ENTRY_FILE: backend/services/finance-projects-service/index.ts
+    container_name: misainahub-finance-projects-service
+    environment:
+      PORT: 4005
+      STANDALONE_SERVICE: "true"
+      PGHOST: postgres
+      PGDATABASE: ${PGDATABASE:-misainahub_erp}
+      PGUSER: ${PGUSER:-misainahub_app}
+      PGPASSWORD: ${PGPASSWORD:-misainahub_secret_2026}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - misainahub-mesh
+
+  bigdata-analytics-service:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.service
+      args:
+        ENTRY_FILE: backend/services/bigdata-analytics-service/index.ts
+    container_name: misainahub-bigdata-analytics-service
+    environment:
+      PORT: 4006
+      STANDALONE_SERVICE: "true"
+      PGHOST: postgres
+      PGDATABASE: ${PGDATABASE:-misainahub_erp}
+      PGUSER: ${PGUSER:-misainahub_app}
+      PGPASSWORD: ${PGPASSWORD:-misainahub_secret_2026}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - misainahub-mesh
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.service
+      args:
+        ENTRY_FILE: server.ts
+    container_name: misainahub-api-gateway
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      PGHOST: postgres
+      PGDATABASE: ${PGDATABASE:-misainahub_erp}
+      PGUSER: ${PGUSER:-misainahub_app}
+      PGPASSWORD: ${PGPASSWORD:-misainahub_secret_2026}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - auth-service
+      - hr-payroll-service
+      - sales-crm-service
+      - inventory-service
+      - finance-projects-service
+      - bigdata-analytics-service
+    networks:
+      - misainahub-mesh
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: misainahub-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - api-gateway
+    networks:
+      - misainahub-mesh
+
+volumes:
+  pgdata:
+  redisdata:
+
+networks:
+  misainahub-mesh:
+    driver: bridge

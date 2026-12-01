@@ -1,0 +1,226 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --mh-bg: #fffcf1;
+    --mh-fg: #24180f;
+    --mh-card: #ffffff;
+    --mh-muted: #f6f2e7;
+    --mh-muted-fg: #706052;
+    --mh-primary: #c2400c;
+    --mh-primary-fg: #fefcf4;
+    --mh-highlight: #124c2a;
+    --mh-border: #e9e2d4;
+  }
+
+  .dark {
+    --mh-bg: #140e0a;
+    --mh-fg: #f6f2e7;
+    --mh-card: #1e1712;
+    --mh-muted: #2a221d;
+    --mh-muted-fg: #ada393;
+    --mh-primary: #ef6c22;
+    --mh-primary-fg: #1a0b05;
+    --mh-highlight: #4da46b;
+    --mh-border: rgba(255, 255, 255, 0.11);
+  }
+
+  html {
+    font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+
+  .font-mono, code, pre, .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-mono, code, pre {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+  }
+}
+
+/* Warm aurora backdrop inspired by erp-omnia.cloud */
+.mh-aurora {
+  background:
+    radial-gradient(60rem 36rem at 12% -8%, rgba(194, 64, 12, 0.10), transparent 60%),
+    radial-gradient(48rem 32rem at 96% 8%, rgba(18, 76, 42, 0.08), transparent 60%),
+    radial-gradient(52rem 34rem at 55% 108%, rgba(233, 167, 0, 0.09), transparent 60%);
+}
+
+.dark .mh-aurora {
+  background:
+    radial-gradient(60rem 36rem at 12% -8%, rgba(239, 108, 34, 0.22), transparent 60%),
+    radial-gradient(48rem 32rem at 96% 8%, rgba(77, 164, 107, 0.16), transparent 60%),
+    radial-gradient(52rem 34rem at 55% 108%, rgba(243, 186, 37, 0.10), transparent 60%);
+}
+
+/* Auto.ikom.mg-style Intro Overlay & Logo Stroke-Draw Animations */
+.mh-intro-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  display: grid;
+  place-items: center;
+  background: var(--mh-bg);
+  color: var(--mh-fg);
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.4s ease;
+}
+
+.mh-intro-overlay.is-leaving {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.mh-intro-outline path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1000;
+  stroke-dashoffset: 1000;
+  animation: mh-outline-draw 1.35s cubic-bezier(0.25, 0.1, 0.22, 1) forwards;
+}
+
+.mh-intro-outline-fade {
+  animation: mh-outline-disappear 0.35s 1.6s ease-out forwards;
+}
+
+.mh-intro-layer-base {
+  opacity: 0;
+  animation: mh-mark-fill 0.65s 0.78s ease-out forwards;
+}
+
+.mh-intro-layer-core {
+  opacity: 0;
+  transform: scale(0.92);
+  transform-origin: center;
+  animation: mh-core-reveal 0.55s 1.18s cubic-bezier(0.16, 0.8, 0.24, 1) forwards;
+}
+
+.mh-intro-layer-accent {
+  opacity: 0;
+  transform: translateY(4px) scale(0.94);
+  transform-origin: center;
+  animation: mh-accent-reveal 0.42s 1.56s cubic-bezier(0.18, 0.76, 0.32, 1) forwards;
+}
+
+.mh-intro-letter {
+  display: inline-block;
+  opacity: 0;
+  transform: translateY(12px) rotateX(35deg);
+  filter: blur(4px);
+  animation: mh-letter-reveal 0.36s cubic-bezier(0.15, 0.75, 0.22, 1) both;
+  animation-delay: calc(1.25s + var(--letter-order, 0) * 65ms);
+}
+
+.mh-intro-caption {
+  opacity: 0;
+  animation: mh-caption-reveal 0.45s 1.95s ease-out both;
+}
+
+.mh-intro-progress span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--mh-primary);
+  transform-origin: left;
+  transform: scaleX(0);
+  animation: mh-load-progress 2.65s cubic-bezier(0.22, 0.6, 0.38, 1) forwards;
+}
+
+/* Interactive hover stroke-draw for header MHUB & footer DM logos */
+.mh-logo-interactive:hover .mh-hover-stroke {
+  stroke-dasharray: 1000;
+  stroke-dashoffset: 1000;
+  animation: mh-outline-draw 0.85s cubic-bezier(0.25, 0.1, 0.22, 1) forwards;
+}
+
+.mh-logo-interactive:hover .mh-hover-node {
+  transform: scale(1.12);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes mh-outline-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes mh-outline-disappear {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes mh-mark-fill {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mh-core-reveal {
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes mh-accent-reveal {
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mh-letter-reveal {
+  to {
+    opacity: 1;
+    transform: translateY(0) rotateX(0deg);
+    filter: blur(0px);
+  }
+}
+
+@keyframes mh-caption-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mh-load-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mh-intro-outline path,
+  .mh-intro-layer-base,
+  .mh-intro-layer-core,
+  .mh-intro-layer-accent,
+  .mh-intro-letter,
+  .mh-intro-caption,
+  .mh-intro-progress span {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+}
