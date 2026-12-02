@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { PaginatedTableBody } from './PaginatedTableBody';
 import {
   CheckCircle2,
   GraduationCap,
@@ -545,7 +546,7 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
             <button
               type="submit"
               disabled={busyAction === 'add-training'}
-              className="rounded-lg bg-[#124c2a] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
+              className="rounded-lg bg-[#c2400c] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
             >
               Publier la formation
             </button>
@@ -790,7 +791,7 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
             <button
               type="submit"
               disabled={busyAction === 'add-dist'}
-              className="rounded-lg bg-[#124c2a] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
+              className="rounded-lg bg-[#c2400c] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
             >
               Enregistrer
             </button>
@@ -1027,7 +1028,7 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                           <button
                             type="submit"
                             disabled={busyAction === `enroll-${trn.id}`}
-                            className="rounded bg-[#124c2a] text-white px-3 py-1 text-xs font-semibold cursor-pointer"
+                            className="rounded bg-[#c2400c] text-white px-3 py-1 text-xs font-semibold cursor-pointer"
                           >
                             {trn.isPaid ? 'Inscrire & Encaisser' : 'Valider inscription'}
                           </button>
@@ -1079,7 +1080,7 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                   <th className="px-4 py-3 font-medium text-right">État / Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+              <PaginatedTableBody columnCount={6} resetKey={erpState.distributions?.length ?? 0}>
                 {(erpState.distributions || []).map((dist) => (
                   <tr key={dist.id}>
                     <td className="px-4 py-3 font-mono font-semibold">
@@ -1148,7 +1149,7 @@ export const EntraideModule: React.FC<EntraideModuleProps> = ({
                     </td>
                   </tr>
                 ))}
-              </tbody>
+              </PaginatedTableBody>
             </table>
           </div>
         )}

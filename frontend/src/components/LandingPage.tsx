@@ -101,7 +101,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               href="#domaines"
               className="hover:text-[#24180f] dark:hover:text-[#f6f2e7] transition-colors whitespace-nowrap shrink-0"
             >
-              12 Domaines
+              13 Domaines
             </a>
             <a
               href="#architecture"
@@ -169,9 +169,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {/* Left Proposition */}
               <div className="lg:col-span-6 flex flex-col justify-between gap-6">
                 <div className="space-y-5">
-                  <p className="text-sm font-medium text-[#124c2a] dark:text-[#4da46b]">
-                    RH, ventes, achats, finance et pilotage réunis
-                  </p>
                   <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-[#24180f] dark:text-[#f6f2e7] leading-[1.08] [text-wrap:balance]">
                     Pilotez toute votre entreprise depuis{' '}
                     <span className="text-[#c2400c] dark:text-[#ef6c22]">une seule plateforme</span>.
@@ -412,7 +409,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             {/* Full-width 4-Column KPI Strip */}
             <div className="mt-10 grid grid-cols-2 lg:grid-cols-4 gap-4 border-t border-[#e9e2d4] dark:border-white/10 pt-8">
               <div>
-                <div className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums">12</div>
+                <div className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums">13</div>
                 <div className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
                   Domaines métier couverts
                 </div>
@@ -495,7 +492,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        {/* 12 Business Domains Explorer */}
+        {/* 13 Business Domains Explorer */}
         <section id="domaines" className="py-16 border-b border-[#e9e2d4] dark:border-white/10">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 space-y-8">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
@@ -504,7 +501,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   Des services pour chaque métier
                 </p>
                 <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
-                  12 domaines couvrant de l’embauche à la clôture comptable.
+                  13 domaines couvrant de l’embauche à la clôture comptable, avec la gestion des locations et transports.
                 </h2>
               </div>
               <div className="relative w-full md:w-72">
@@ -847,7 +844,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Fonctionnalités
             </a>
             <a href="#domaines" className="hover:text-[#24180f] dark:hover:text-[#f6f2e7]">
-              12 Domaines
+              13 Domaines
             </a>
             <a href="#architecture" className="hover:text-[#24180f] dark:hover:text-[#f6f2e7]">
               Architecture Docker

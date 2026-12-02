@@ -10,6 +10,7 @@ import {
   computeDailyQrSignature,
   createFullPermissions,
   createOrganizationWorkspace,
+  deletePlatformOrganization,
   type ClientPaymentSubmissionRecord,
   type ClientServiceRequestRecord,
   DEFAULT_ATTENDANCE_RULE,
@@ -39,11 +40,13 @@ import {
   type OrgMemberRecord,
   type PermissionAction,
   type PermissionResource,
+  getStore,
   recomputeAttendanceForDate,
   resolveSessionToken,
   revokeSessionToken,
   type SalesQuoteRecord,
   updateOrganization,
+  updatePlatformOrganization,
 } from '../shared/store.ts';
 import {
   askBigDataDatasetAnalyst,
@@ -105,6 +108,41 @@ function resolveAuthenticatedContext(
     return null;
   }
   return { org: organization, realMember: member, effectiveMember: member, session };
+}
+
+function resolvePlatformAdmin(req: express.Request, res: express.Response): AuthenticatedContext | null {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return null;
+  if (
+    ctx.session.clientType === 'mobile' ||
+    !ctx.org.isPlatformOrganization ||
+    ctx.realMember.roleId !== 'role-owner' ||
+    ctx.realMember.email.trim().toLowerCase() !== ctx.org.ownerEmail.trim().toLowerCase()
+  ) {
+    res.status(403).json({ error: 'Cette action est réservée au propriétaire de l’espace MisainaHUB.' });
+    return null;
+  }
+  return ctx;
+}
+
+function platformOrganizationSummary(org: OrganizationWorkspace) {
+  return {
+    id: org.id,
+    name: org.name,
+    structureType: org.structureType,
+    city: org.city,
+    ownerEmail: org.ownerEmail,
+    createdAt: org.createdAt,
+    status: org.platformStatus || 'active',
+    plan: org.plan,
+    subscriptionStatus: org.platformSubscriptionStatus || 'trial',
+    subscriptionAmountMga: org.platformSubscriptionAmountMga || 0,
+    subscriptionExpiresAt: org.platformSubscriptionExpiresAt || '',
+    paymentReference: org.platformPaymentReference || '',
+    adminNote: org.platformAdminNote || '',
+    enabledModules: org.enabledModules,
+    memberCount: org.members.length,
+  };
 }
 
 function isMobileRouteAllowed(req: express.Request, roleId: string): boolean {
@@ -306,6 +344,11 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
 
   const state = {
     ...org,
+    platformAdmin: Boolean(
+      org.isPlatformOrganization &&
+      viewer?.roleId === 'role-owner' &&
+      viewer.email.trim().toLowerCase() === org.ownerEmail.trim().toLowerCase()
+    ),
     attendanceRule: org.attendanceRule || DEFAULT_ATTENDANCE_RULE,
     attendanceEvents: org.attendanceEvents || [],
     attendanceRecords: org.attendanceRecords || [],
@@ -738,6 +781,88 @@ apiGatewayRouter.get('/health', (_req, res) => {
 });
 
 // 2. Authentication (Login, Session Check, Logout) & Private Organization Registration
+apiGatewayRouter.get('/platform/organizations', (req, res) => {
+  const ctx = resolvePlatformAdmin(req, res);
+  if (!ctx) return;
+  const store = getStore();
+  res.json({
+    organizations: store.organizations
+      .filter((org) => !org.isPlatformOrganization)
+      .map(platformOrganizationSummary),
+  });
+});
+
+apiGatewayRouter.patch('/platform/organizations/:id', (req, res) => {
+  const ctx = resolvePlatformAdmin(req, res);
+  if (!ctx) return;
+  const org = getStore().organizations.find(
+    (candidate) => candidate.id === req.params.id && !candidate.isPlatformOrganization
+  );
+  if (!org) return res.status(404).json({ error: 'Organisation introuvable.' });
+
+  const { status, plan, subscriptionStatus, subscriptionAmountMga, subscriptionExpiresAt, paymentReference, adminNote, enabledModules } =
+    req.body ?? {};
+  const validStatuses = ['pending', 'active', 'suspended', 'rejected', 'archived'];
+  const validSubscriptionStatuses = ['trial', 'pending', 'paid', 'overdue'];
+  if (status !== undefined && !validStatuses.includes(status)) {
+    return res.status(400).json({ error: 'Statut d’organisation invalide.' });
+  }
+  if (plan !== undefined && !['gratuit', 'pro', 'premium'].includes(plan)) {
+    return res.status(400).json({ error: 'Offre de plateforme invalide.' });
+  }
+  if (subscriptionStatus !== undefined && !validSubscriptionStatuses.includes(subscriptionStatus)) {
+    return res.status(400).json({ error: 'Statut de paiement invalide.' });
+  }
+  if (
+    subscriptionAmountMga !== undefined &&
+    (typeof subscriptionAmountMga !== 'number' || !Number.isFinite(subscriptionAmountMga) || subscriptionAmountMga < 0)
+  ) {
+    return res.status(400).json({ error: 'Montant de l’offre invalide.' });
+  }
+  if (subscriptionExpiresAt !== undefined && typeof subscriptionExpiresAt !== 'string') {
+    return res.status(400).json({ error: 'Date d’expiration invalide.' });
+  }
+  if (paymentReference !== undefined && typeof paymentReference !== 'string') {
+    return res.status(400).json({ error: 'Référence de paiement invalide.' });
+  }
+  if (adminNote !== undefined && typeof adminNote !== 'string') {
+    return res.status(400).json({ error: 'Note administrative invalide.' });
+  }
+  if (
+    enabledModules !== undefined &&
+    (!Array.isArray(enabledModules) ||
+      enabledModules.some((module) => !ALL_ERP_MODULES.includes(module as ErpModuleKey)))
+  ) {
+    return res.status(400).json({ error: 'La liste des modules contient une valeur invalide.' });
+  }
+
+  const updated = updatePlatformOrganization(org.id, (target) => {
+    if (status !== undefined) target.platformStatus = status;
+    if (plan !== undefined) target.plan = plan;
+    if (subscriptionStatus !== undefined) target.platformSubscriptionStatus = subscriptionStatus;
+    if (subscriptionAmountMga !== undefined) target.platformSubscriptionAmountMga = subscriptionAmountMga;
+    if (subscriptionExpiresAt !== undefined) target.platformSubscriptionExpiresAt = subscriptionExpiresAt.trim();
+    if (paymentReference !== undefined) target.platformPaymentReference = paymentReference.trim();
+    if (adminNote !== undefined) target.platformAdminNote = adminNote.trim();
+    if (enabledModules !== undefined) target.enabledModules = [...new Set(enabledModules as ErpModuleKey[])];
+  });
+  res.json({ organization: platformOrganizationSummary(updated) });
+});
+
+apiGatewayRouter.delete('/platform/organizations/:id', (req, res) => {
+  const ctx = resolvePlatformAdmin(req, res);
+  if (!ctx) return;
+  const org = getStore().organizations.find(
+    (candidate) => candidate.id === req.params.id && !candidate.isPlatformOrganization
+  );
+  if (!org) return res.status(404).json({ error: 'Organisation introuvable.' });
+  if (req.body?.confirmName !== org.name) {
+    return res.status(400).json({ error: 'Confirme la suppression en envoyant le nom exact de l’organisation.' });
+  }
+  deletePlatformOrganization(org.id);
+  res.json({ ok: true });
+});
+
 apiGatewayRouter.post('/auth/login', (req, res) => {
   const { email, password } = req.body ?? {};
   if (!email || !password) {
@@ -784,7 +909,7 @@ apiGatewayRouter.get('/auth/me', (req, res) => {
   if (!ctx) return;
   res.json({
     memberId: ctx.realMember.id,
-    state: serializeOrgState(ctx.org),
+    state: serializeOrgState(ctx.org, ctx.realMember),
   });
 });
 
@@ -821,10 +946,8 @@ apiGatewayRouter.post('/organizations', (req, res) => {
     nif,
     enabledModules: validModules,
   });
-  res.status(201).json({
-    token: created.token,
-    memberId: created.member.id,
-    state: serializeOrgState(created.organization),
+  res.status(202).json({
+    message: 'Demande envoyée. Votre espace sera accessible après validation par le super-administrateur.',
   });
 });
 
@@ -832,7 +955,7 @@ apiGatewayRouter.post('/organizations', (req, res) => {
 apiGatewayRouter.get('/erp/state', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
-  res.json(serializeOrgState(ctx.org));
+  res.json(serializeOrgState(ctx.org, ctx.realMember));
 });
 
 apiGatewayRouter.get('/mobile/me', (req, res) => {

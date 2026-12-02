@@ -819,6 +819,13 @@ export interface OrganizationWorkspace {
   stat: string;
   plan: 'gratuit' | 'pro' | 'premium';
   trialDaysRemaining: number;
+  isPlatformOrganization?: boolean;
+  platformStatus?: 'pending' | 'active' | 'suspended' | 'rejected' | 'archived';
+  platformSubscriptionStatus?: 'trial' | 'pending' | 'paid' | 'overdue';
+  platformSubscriptionAmountMga?: number;
+  platformSubscriptionExpiresAt?: string;
+  platformPaymentReference?: string;
+  platformAdminNote?: string;
   ownerEmail: string;
   createdAt: string;
   enabledModules: ErpModuleKey[];
@@ -1228,7 +1235,7 @@ export function computeBigDataReport(org: OrganizationWorkspace): BigDataReport 
   };
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.resolve(process.cwd(), '.data'));
 const STORE_PATH = path.join(DATA_DIR, 'misainahub-multitenant-v5.json');
 
 export function hashPassword(password: string): string {
@@ -1307,8 +1314,40 @@ export function updateOrganization(
   }
   mutator(target);
   target.bigData = computeBigDataReport(target);
+  if (target.platformStatus && target.platformStatus !== 'active') {
+    nextStore.sessions = nextStore.sessions.filter((session) => session.organizationId !== orgId);
+  }
   persistStore(nextStore);
   return target;
+}
+
+export function updatePlatformOrganization(
+  orgId: string,
+  mutator: (org: OrganizationWorkspace) => void
+): OrganizationWorkspace {
+  const store = ensureStoreLoaded();
+  const nextStore = structuredClone(store);
+  const target = nextStore.organizations.find((org) => org.id === orgId);
+  if (!target) throw new Error('Organisation introuvable.');
+  mutator(target);
+  if (target.platformStatus && target.platformStatus !== 'active') {
+    nextStore.sessions = nextStore.sessions.filter((session) => session.organizationId !== orgId);
+  }
+  persistStore(nextStore);
+  return target;
+}
+
+export function deletePlatformOrganization(orgId: string): void {
+  const store = ensureStoreLoaded();
+  const nextStore = structuredClone(store);
+  const target = nextStore.organizations.find((org) => org.id === orgId);
+  if (!target) throw new Error('Organisation introuvable.');
+  if (target.isPlatformOrganization) {
+    throw new Error('L’espace MisainaHUB ne peut pas être supprimé depuis la gestion plateforme.');
+  }
+  nextStore.organizations = nextStore.organizations.filter((org) => org.id !== orgId);
+  nextStore.sessions = nextStore.sessions.filter((session) => session.organizationId !== orgId);
+  persistStore(nextStore);
 }
 
 export function createSessionForMember(
@@ -1351,6 +1390,7 @@ export function resolveSessionToken(token?: string | null): {
   }
   const organization = store.organizations.find((o) => o.id === session.organizationId);
   if (!organization) return null;
+  if (organization.platformStatus && organization.platformStatus !== 'active') return null;
   const member = organization.members.find((m) => m.id === session.memberId);
   if (!member || member.status === 'suspended') return null;
   return { organization, member, session };
@@ -1374,7 +1414,12 @@ export function authenticateMemberByEmail(
   const store = ensureStoreLoaded();
   for (const org of store.organizations) {
     const member = org.members.find((m) => m.email.trim().toLowerCase() === normalized);
-    if (member && member.status !== 'suspended' && verifyPassword(password, member.passwordHash)) {
+    if (
+      member &&
+      (!org.platformStatus || org.platformStatus === 'active') &&
+      member.status !== 'suspended' &&
+      verifyPassword(password, member.passwordHash)
+    ) {
       const token = createSessionForMember(org.id, member.id, clientType);
       return { organization: org, member, token };
     }
@@ -1399,7 +1444,8 @@ export function createOrganizationWorkspace(input: {
   city: string;
   nif?: string;
   enabledModules?: ErpModuleKey[];
-}): { organization: OrganizationWorkspace; member: OrgMemberRecord; token: string } {
+  isPlatformOrganization?: boolean;
+}): { organization: OrganizationWorkspace; member: OrgMemberRecord } {
   const store = ensureStoreLoaded();
   const nextStore = structuredClone(store);
   const cleanSlug = input.companyName
@@ -1411,7 +1457,7 @@ export function createOrganizationWorkspace(input: {
   const normalizedEmail = input.ownerEmail.trim().toLowerCase();
 
   const selectedModules =
-    input.enabledModules && input.enabledModules.length > 0
+    input.enabledModules !== undefined
       ? input.enabledModules
       : DEFAULT_MODULES_BY_STRUCTURE[input.structureType] || ALL_ERP_MODULES;
 
@@ -1436,6 +1482,9 @@ export function createOrganizationWorkspace(input: {
     stat: '',
     plan: 'premium',
     trialDaysRemaining: 7,
+    isPlatformOrganization: input.isPlatformOrganization || undefined,
+    platformStatus: input.isPlatformOrganization ? 'active' : 'pending',
+    platformSubscriptionStatus: input.isPlatformOrganization ? 'trial' : 'pending',
     ownerEmail: normalizedEmail,
     createdAt: today,
     enabledModules: selectedModules,
@@ -1502,18 +1551,41 @@ export function createOrganizationWorkspace(input: {
   };
 
   newOrg.bigData = computeBigDataReport(newOrg);
-  const token = crypto.randomBytes(32).toString('hex');
-  const sessionNow = new Date();
   nextStore.organizations.unshift(newOrg);
-  nextStore.sessions.unshift({
-    token,
-    organizationId: newOrg.id,
-    memberId: ownerMember.id,
-    createdAt: sessionNow.toISOString(),
-    expiresAt: new Date(sessionNow.getTime() + SESSION_TTL_MS).toISOString(),
-  });
   persistStore(nextStore);
-  return { organization: newOrg, member: ownerMember, token };
+  return { organization: newOrg, member: ownerMember };
+}
+
+export function ensurePlatformOrganization(): void {
+  const configuredEmail = process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase();
+  const configuredPassword = process.env.SUPER_ADMIN_PASSWORD;
+  if (!configuredEmail && !configuredPassword) return;
+  if (!configuredEmail || !configuredPassword || configuredPassword.length < 8) {
+    throw new Error('Configurez SUPER_ADMIN_EMAIL et SUPER_ADMIN_PASSWORD (8 caractères minimum) pour initialiser MisainaHUB.');
+  }
+
+  const store = ensureStoreLoaded();
+  const existingPlatformOrg = store.organizations.find((org) => org.isPlatformOrganization);
+  if (existingPlatformOrg) {
+    if (existingPlatformOrg.ownerEmail.trim().toLowerCase() !== configuredEmail) {
+      throw new Error('SUPER_ADMIN_EMAIL ne correspond pas au propriétaire de l’espace MisainaHUB existant.');
+    }
+    return;
+  }
+  if (isEmailAlreadyRegistered(configuredEmail)) {
+    throw new Error('SUPER_ADMIN_EMAIL appartient déjà à une organisation. Impossible de créer l’espace MisainaHUB automatiquement.');
+  }
+
+  createOrganizationWorkspace({
+    companyName: process.env.PLATFORM_ORGANIZATION_NAME?.trim() || 'MisainaHUB',
+    ownerName: process.env.SUPER_ADMIN_NAME?.trim() || 'Administrateur MisainaHUB',
+    ownerEmail: configuredEmail,
+    ownerPassword: configuredPassword,
+    structureType: 'PME',
+    city: process.env.PLATFORM_ORGANIZATION_CITY?.trim() || 'Antananarivo',
+    enabledModules: ALL_ERP_MODULES,
+    isPlatformOrganization: true,
+  });
 }
 
 export function appendAuditLog(

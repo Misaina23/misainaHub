@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { PaginatedTableBody } from './PaginatedTableBody';
 import {
   Activity,
   AlertTriangle,
@@ -39,6 +40,7 @@ import { FinanceLegalModule } from './FinanceLegalModule';
 import { HrManagementModule } from './HrManagementModule';
 import { computeIndicatorProgress, ProjectsMealModule } from './ProjectsMealModule';
 import { RentalsModule } from './RentalsModule';
+import { PlatformAdminModule } from './PlatformAdminModule';
 import { SalesCrmModule, type SalesQuickPrefill } from './SalesCrmModule';
 import { SELECTABLE_ERP_MODULES } from '../data/modules';
 import type {
@@ -63,9 +65,11 @@ export type WorkspaceSection =
   | 'documents'
   | 'entraide'
   | 'permissions'
-  | 'architecture';
+  | 'architecture'
+  | 'platform-admin';
 
 interface ErpWorkspaceProps {
+  authToken: string;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onExitErp: () => void;
@@ -120,6 +124,7 @@ const NAV_ITEMS: Array<{
   icon: React.FC<{ className?: string }>;
   resource?: PermissionResource;
   moduleKey?: ErpModuleKey;
+  platformAdminOnly?: boolean;
 }> = [
   { id: 'dashboard', label: 'Tableau de bord', icon: LayoutDashboard },
   { id: 'hr', label: 'RH & Paie IRSA', icon: Users, resource: 'rh_paie', moduleKey: 'hr' },
@@ -132,10 +137,12 @@ const NAV_ITEMS: Array<{
   { id: 'entraide', label: 'Entraide & Formations', icon: HeartHandshake, resource: 'entraide_social', moduleKey: 'entraide' },
   { id: 'bigdata', label: 'Big Data & BI', icon: Activity, resource: 'bigdata_bi', moduleKey: 'bigdata' },
   { id: 'permissions', label: 'Équipe & Permissions', icon: KeyRound, resource: 'permissions_admin' },
+  { id: 'platform-admin', label: 'Gestion de la plateforme', icon: ShieldCheck, platformAdminOnly: true },
   { id: 'architecture', label: 'Docker & Services', icon: Container },
 ];
 
 export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
+  authToken,
   theme,
   onToggleTheme,
   onExitErp,
@@ -259,8 +266,13 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
     });
 
   const visibleNavItems = useMemo(
-    () => NAV_ITEMS.filter((item) => !item.moduleKey || enabledModules.includes(item.moduleKey)),
-    [enabledModules]
+    () =>
+      NAV_ITEMS.filter(
+        (item) =>
+          (!item.moduleKey || enabledModules.includes(item.moduleKey)) &&
+          (!item.platformAdminOnly || erpState?.platformAdmin)
+      ),
+    [enabledModules, erpState?.platformAdmin]
   );
 
   const toggleWorkspaceModule = async (moduleKey: ErpModuleKey) => {
@@ -856,7 +868,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                                   <th className="py-2 font-medium text-right">État</th>
                                 </tr>
                               </thead>
-                              <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                              <PaginatedTableBody columnCount={5} resetKey={erpState.invoices.length}>
                                 {erpState.invoices.slice(0, 5).map((inv) => (
                                   <tr key={inv.id}>
                                     <td className="py-2.5 font-mono font-medium">{inv.invoiceNumber}</td>
@@ -894,7 +906,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                                     </td>
                                   </tr>
                                 ))}
-                              </tbody>
+                              </PaginatedTableBody>
                             </table>
                           </div>
                         )}
@@ -942,7 +954,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                                             status: 'approved',
                                           })
                                         }
-                                        className="rounded-md bg-[#124c2a] text-white px-2.5 py-1 font-semibold hover:opacity-90 cursor-pointer"
+                                        className="rounded-md bg-[#c2400c] text-white px-2.5 py-1 font-semibold hover:opacity-90 cursor-pointer"
                                       >
                                         Approuver
                                       </button>
@@ -1237,7 +1249,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                         </div>
                         <button
                           type="submit"
-                          className="rounded-lg bg-[#124c2a] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
+                          className="rounded-lg bg-[#c2400c] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
                         >
                           Ajouter au stock
                         </button>
@@ -1262,7 +1274,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                               <th className="px-4 py-3 font-medium text-right">Actions</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                          <PaginatedTableBody columnCount={7} resetKey={warehouseFilter}>
                             {erpState.inventory
                               .filter((i) => warehouseFilter === 'ALL' || i.warehouse === warehouseFilter)
                               .map((item) => {
@@ -1302,7 +1314,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                                           <button
                                             type="button"
                                             onClick={() => handleQuickSellFromInventory(item.id)}
-                                            className="rounded bg-[#124c2a] text-white px-2.5 py-1 text-xs font-semibold cursor-pointer"
+                                            className="rounded bg-[#c2400c] text-white px-2.5 py-1 text-xs font-semibold cursor-pointer"
                                           >
                                             Facturer
                                           </button>
@@ -1330,7 +1342,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                                   </tr>
                                 );
                               })}
-                          </tbody>
+                          </PaginatedTableBody>
                         </table>
                       </div>
                     )}
@@ -1630,7 +1642,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                               ))}
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                          <PaginatedTableBody columnCount={ACTION_LABELS.length + 1} resetKey={inspectedRole?.id}>
                             {RESOURCE_LABELS.map((res) => {
                               const moduleEnabled = !res.moduleKey || hasModule(res.moduleKey);
                               return (
@@ -1677,7 +1689,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                               </tr>
                               );
                             })}
-                          </tbody>
+                          </PaginatedTableBody>
                         </table>
                       </div>
                     </div>
@@ -1791,7 +1803,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                             <th className="py-2.5 font-medium text-right">Statut / Test</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                        <PaginatedTableBody columnCount={5} resetKey={erpState.members.length}>
                           {erpState.members.map((m) => (
                             <tr key={m.id}>
                               <td className="py-3">
@@ -1855,7 +1867,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                                     onClick={() => onChangeMemberId(m.id)}
                                     className={`rounded-md px-2.5 py-1 text-xs font-semibold cursor-pointer ${
                                       activeMember?.id === m.id
-                                        ? 'bg-[#124c2a] text-white'
+                                        ? 'bg-[#c2400c] text-white'
                                         : 'border border-[#e9e2d4] dark:border-white/15 hover:border-[#c2400c]'
                                     }`}
                                   >
@@ -1869,11 +1881,15 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                               </td>
                             </tr>
                           ))}
-                        </tbody>
+                        </PaginatedTableBody>
                       </table>
                     </div>
                   </div>
                 </div>
+              )}
+
+              {activeSection === 'platform-admin' && erpState.platformAdmin && (
+                <PlatformAdminModule authToken={authToken} />
               )}
 
               {/* 8. Runtime architecture */}

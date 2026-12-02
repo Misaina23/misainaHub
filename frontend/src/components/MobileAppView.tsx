@@ -41,6 +41,7 @@ import {
 import { DevMisainaLogo, MhubLogo } from './BrandLogos';
 import type { ErpModuleKey, ErpStatePayload } from '../types/erp';
 import { formatMga } from '../utils/madagascarTax';
+import { apiUrl } from '../api';
 
 type MobileTab = 'pass' | 'hr' | 'docs' | 'meetings' | 'space';
 
@@ -337,7 +338,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
       const headers: Record<string, string> = {
         Authorization: `Bearer ${authToken}`,
       };
-      const res = await fetch('/api/v1/mobile/my-qr-pass', { headers });
+      const res = await fetch(apiUrl('/api/v1/mobile/my-qr-pass'), { headers });
       if (!res.ok) return;
       const data = (await res.json()) as QrPassData;
       setQrPass(data);
@@ -835,7 +836,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                 <button
                   type="submit"
                   disabled={authSubmitting}
-                  className="w-full min-h-[46px] rounded-xl bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#0b1f12] text-sm font-bold cursor-pointer"
+                  className="w-full min-h-[46px] rounded-xl bg-[#c2400c] dark:bg-[#ef6c22] text-white dark:text-[#0b1f12] text-sm font-bold cursor-pointer"
                 >
                   {authSubmitting ? 'Création...' : 'Créer & démarrer l’app mobile'}
                 </button>
@@ -1117,7 +1118,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                         <button
                           type="button"
                           onClick={() => void startCameraScanner()}
-                          className="w-full min-h-[46px] rounded-xl bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#0b1f12] text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                          className="w-full min-h-[46px] rounded-xl bg-[#c2400c] dark:bg-[#ef6c22] text-white dark:text-[#0b1f12] text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
                         >
                           <Camera className="w-4 h-4" />
                           Ouvrir le Scanner Caméra QR / Badge
@@ -1359,7 +1360,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                           <button
                             type="submit"
                             disabled={busyKey === 'leave'}
-                            className="w-full min-h-[44px] rounded-xl bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#0b1f12] text-xs font-bold cursor-pointer"
+                            className="w-full min-h-[44px] rounded-xl bg-[#c2400c] dark:bg-[#ef6c22] text-white dark:text-[#0b1f12] text-xs font-bold cursor-pointer"
                           >
                             Envoyer la demande aux RH
                           </button>
@@ -1418,7 +1419,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                                       'Congé validé.'
                                     )
                                   }
-                                  className="min-h-[38px] rounded-xl bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#0b1f12] text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                                  className="min-h-[38px] rounded-xl bg-[#c2400c] dark:bg-[#ef6c22] text-white dark:text-[#0b1f12] text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
                                 >
                                   <Check className="w-3.5 h-3.5" />
                                   Valider
@@ -1746,7 +1747,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                                     'Accusé de réception confirmé.'
                                   )
                                 }
-                                className="min-h-[36px] px-3 rounded-xl bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#0b1f12] text-xs font-bold cursor-pointer"
+                                className="min-h-[36px] px-3 rounded-xl bg-[#c2400c] dark:bg-[#ef6c22] text-white dark:text-[#0b1f12] text-xs font-bold cursor-pointer"
                               >
                                 Accuser réception
                               </button>
@@ -1845,7 +1846,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                               'Formulaire signé et envoyé aux RH.'
                             )
                           }
-                          className="min-h-[42px] rounded-xl bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#0b1f12] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="min-h-[42px] rounded-xl bg-[#c2400c] dark:bg-[#ef6c22] text-white dark:text-[#0b1f12] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <PenTool className="w-4 h-4" />
                           Signer &amp; Envoyer
@@ -2074,7 +2075,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                           />
                           <button
                             type="submit"
-                            className="w-full min-h-[42px] rounded-xl bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#0b1f12] text-xs font-bold cursor-pointer"
+                            className="w-full min-h-[42px] rounded-xl bg-[#c2400c] dark:bg-[#ef6c22] text-white dark:text-[#0b1f12] text-xs font-bold cursor-pointer"
                           >
                             Envoyer les convocations
                           </button>
@@ -2136,7 +2137,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                                     }
                                     className={`min-h-[36px] rounded-lg border text-[11px] font-bold cursor-pointer ${
                                       myRsvp === resp
-                                        ? 'border-[#124c2a] bg-[#124c2a]/14 text-[#124c2a] dark:text-[#4da46b]'
+                                        ? 'border-[#124c2a] bg-[#c2400c]/14 text-[#124c2a] dark:text-[#4da46b]'
                                         : 'border-[#e9e2d4] dark:border-white/15 text-[#706052]'
                                     }`}
                                   >
@@ -2411,7 +2412,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                           </div>
                           <button
                             type="submit"
-                            className="w-full min-h-[40px] rounded-xl bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#0b1f12] text-xs font-bold cursor-pointer"
+                            className="w-full min-h-[40px] rounded-xl bg-[#c2400c] dark:bg-[#ef6c22] text-white dark:text-[#0b1f12] text-xs font-bold cursor-pointer"
                           >
                             Créer ce profil mobile
                           </button>
@@ -2423,7 +2424,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                   <div className="rounded-2xl border border-[#e9e2d4] dark:border-white/12 bg-[#f6f2e7] dark:bg-[#1e1712] p-4 space-y-1">
                     <div className="flex items-center gap-1.5 text-xs font-bold">
                       <Compass className="w-4 h-4 text-[#706052]" />
-                      Projet React Native Expo APK (`mobile-expo/`)
+                      Projet React Native Expo APK (`mobile/`)
                     </div>
                     <p className="text-[11px] text-[#706052] dark:text-[#ada393] leading-relaxed">
                       Mêmes écrans et routes API prêts à compiler en APK Android via{' '}

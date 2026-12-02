@@ -873,6 +873,14 @@ export interface ErpStatePayload {
   stat: string;
   plan: 'gratuit' | 'pro' | 'premium';
   trialDaysRemaining: number;
+  isPlatformOrganization?: boolean;
+  platformAdmin?: boolean;
+  platformStatus?: 'pending' | 'active' | 'suspended' | 'rejected' | 'archived';
+  platformSubscriptionStatus?: 'trial' | 'pending' | 'paid' | 'overdue';
+  platformSubscriptionAmountMga?: number;
+  platformSubscriptionExpiresAt?: string;
+  platformPaymentReference?: string;
+  platformAdminNote?: string;
   ownerEmail: string;
   createdAt: string;
   enabledModules: ErpModuleKey[];

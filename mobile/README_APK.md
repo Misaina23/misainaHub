@@ -12,7 +12,7 @@ Les autres modules ERP — ventes, CRM, stocks, projets, finance, Big Data, entr
 ## Lancer en développement (Expo Go)
 
 ```bash
-cd mobile-expo
+cd mobile
 npm install
 npx expo start
 ```
@@ -22,7 +22,7 @@ Configurez l’URL de la passerelle API dans l’écran de connexion ; aucune UR
 ## Générer l’APK Android (EAS Build)
 
 ```bash
-cd mobile-expo
+cd mobile
 npm install -g eas-cli
 eas login
 eas build -p android --profile preview

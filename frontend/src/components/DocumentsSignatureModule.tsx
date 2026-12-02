@@ -1318,7 +1318,7 @@ export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> =
                   <button
                     type="submit"
                     disabled={busyAction === 'add-doc'}
-                    className="rounded-lg bg-[#124c2a] text-white px-4 py-2 text-xs font-semibold cursor-pointer"
+                    className="rounded-lg bg-[#c2400c] text-white px-4 py-2 text-xs font-semibold cursor-pointer"
                   >
                     Enregistrer dans le coffre documentaire
                   </button>
@@ -1492,7 +1492,7 @@ export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> =
                               onClick={() => openEmployeeSigningModal(doc)}
                               className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                                 isEmpDocPriority
-                                  ? 'bg-[#124c2a] text-white'
+                                  ? 'bg-[#c2400c] text-white'
                                   : 'border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] hover:border-[#124c2a]'
                               }`}
                             >
@@ -1765,7 +1765,7 @@ export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> =
                     <button
                       type="button"
                       onClick={() => openTemplateFiller(tpl)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#124c2a] text-white px-3.5 py-2 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#c2400c] text-white px-3.5 py-2 text-xs font-semibold hover:opacity-90 cursor-pointer"
                     >
                       <PenTool className="w-3.5 h-3.5" />
                       Remplir en ligne &amp; Télécharger
@@ -1991,7 +1991,7 @@ export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> =
                 <button
                   type="submit"
                   disabled={busyAction === `adm-req-${activeTemplate.id}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#124c2a] text-white px-4 py-2 text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#c2400c] text-white px-4 py-2 text-xs font-semibold cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
                   Déposer dans DocuSign
@@ -2145,7 +2145,7 @@ export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> =
               <button
                 type="submit"
                 disabled={busyAction === `sign-${signingDoc.id}` || !signFirstName.trim()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#124c2a] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#c2400c] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 Confirmer et apposer automatiquement
@@ -2225,7 +2225,7 @@ export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> =
               <button
                 type="submit"
                 disabled={busyAction === `emp-sign-${empSigningDoc.id}` || !realEmployee}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#124c2a] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#c2400c] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 <UserCheck className="w-3.5 h-3.5" />
                 Signer en tant qu’employé

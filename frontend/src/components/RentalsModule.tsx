@@ -188,7 +188,7 @@ export const RentalsModule: React.FC<RentalsModuleProps> = ({
               onClick={() => setTab(item.key)}
               className={`min-h-[38px] rounded-lg px-3 text-xs font-bold ${
                 tab === item.key
-                  ? 'bg-[#124c2a] text-white'
+                  ? 'bg-[#c2400c] dark:bg-[#ef6c22] text-[#fefcf4] dark:text-[#1a0b05]'
                   : 'border border-[#e9e2d4] dark:border-white/15'
               }`}
             >
@@ -299,7 +299,7 @@ export const RentalsModule: React.FC<RentalsModuleProps> = ({
                   </select>
                 </label>
               )}
-              <button disabled={busyAction === (editing ? `rental-${editing.id}` : 'rental-create')} className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-lg bg-[#124c2a] px-3 text-sm font-bold text-white">
+              <button disabled={busyAction === (editing ? `rental-${editing.id}` : 'rental-create')} className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-3 text-sm font-bold text-[#fefcf4] dark:text-[#1a0b05]">
                 <Plus size={16} /> {editing ? 'Enregistrer' : 'Ajouter au catalogue'}
               </button>
             </form>
@@ -335,7 +335,7 @@ export const RentalsModule: React.FC<RentalsModuleProps> = ({
                 <input value={leaseNotes} onChange={(event) => setLeaseNotes(event.target.value)} className="mt-1 w-full rounded-lg border p-2 text-sm dark:bg-[#140e0a]" />
               </label>
               <div className="flex items-end gap-2">
-                <button disabled={busyAction === (editingLease ? `rental-lease-${editingLease.id}` : 'rental-lease-create')} className="flex-1 rounded-lg bg-[#124c2a] px-3 py-2 text-sm font-bold text-white">{editingLease ? 'Enregistrer la location' : 'Créer la location'}</button>
+                <button disabled={busyAction === (editingLease ? `rental-lease-${editingLease.id}` : 'rental-lease-create')} className="flex-1 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-3 py-2 text-sm font-bold text-[#fefcf4] dark:text-[#1a0b05]">{editingLease ? 'Enregistrer la location' : 'Créer la location'}</button>
                 {editingLease && <button type="button" onClick={() => { setEditingLease(null); setLeaseListingId(''); setTenantMemberId(''); setLeasePrice(''); setLeaseEnd(''); setLeaseNotes(''); }} className="rounded-lg border px-3 py-2 text-sm font-bold">Annuler</button>}
               </div>
             </form>

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { CrmLead, ErpStatePayload, Invoice, SalesQuote } from '../types/erp';
 import { formatMga } from '../utils/madagascarTax';
+import { PaginatedTableBody } from './PaginatedTableBody';
 
 export interface SalesQuickPrefill {
   key: number;
@@ -397,7 +398,7 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
             <button
               type="button"
               onClick={openNewQuoteForm}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#124c2a] dark:bg-[#4da46b] px-4 py-2 text-xs font-semibold text-white dark:text-[#140e0a] cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-4 py-2 text-xs font-semibold text-[#fefcf4] dark:text-[#1a0b05] cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               Nouveau devis Proforma
@@ -789,7 +790,7 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
                     busyAction === 'add-inv' ||
                     (invBillingMode === 'stock' && hasStockCatalog && invStockHtPreview <= 0)
                   }
-                  className="rounded-lg bg-[#124c2a] text-white px-5 py-2 text-sm font-semibold disabled:opacity-50 cursor-pointer"
+                  className="rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] text-[#fefcf4] dark:text-[#1a0b05] px-5 py-2 text-sm font-semibold disabled:opacity-50 cursor-pointer"
                 >
                   {invBillingMode === 'stock' && hasStockCatalog
                     ? 'Émettre & déduire du stock'
@@ -856,7 +857,7 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
                     <th className="px-4 py-3 font-medium text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                <PaginatedTableBody columnCount={7} resetKey={invFilter}>
                   {filteredInvoices.map((inv) => {
                     const chosenMethod = payMethodByInv[inv.id] || inv.paymentMethod || 'MVola';
                     return (
@@ -1049,7 +1050,7 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
                                           });
                                         });
                                       }}
-                                      className="rounded bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#140e0a] px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                                      className="rounded bg-[#c2400c] dark:bg-[#ef6c22] text-[#fefcf4] dark:text-[#1a0b05] px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
                                     >
                                       Encaisser
                                     </button>
@@ -1083,7 +1084,7 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
                       </tr>
                     );
                   })}
-                </tbody>
+                </PaginatedTableBody>
               </table>
             </div>
           )}
@@ -1315,7 +1316,7 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
                 <button
                   type="submit"
                   disabled={busyAction === 'add-quote'}
-                  className="rounded-lg bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#140e0a] px-5 py-2 text-sm font-semibold cursor-pointer disabled:opacity-50"
+                  className="rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] text-[#fefcf4] dark:text-[#1a0b05] px-5 py-2 text-sm font-semibold cursor-pointer disabled:opacity-50"
                 >
                   Enregistrer le devis
                 </button>
@@ -1530,7 +1531,7 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
               <button
                 type="submit"
                 disabled={busyAction === 'add-lead'}
-                className="rounded-lg bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#140e0a] px-4 py-2 text-sm font-semibold cursor-pointer disabled:opacity-50"
+                className="rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] text-[#fefcf4] dark:text-[#1a0b05] px-4 py-2 text-sm font-semibold cursor-pointer disabled:opacity-50"
               >
                 Ajouter au pipeline
               </button>
@@ -1595,7 +1596,7 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
                         <button
                           type="button"
                           onClick={() => startInvoiceFromLead(lead)}
-                          className="flex-1 rounded-md bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#140e0a] px-2 py-1.5 text-[11px] font-semibold cursor-pointer"
+                          className="flex-1 rounded-md bg-[#c2400c] dark:bg-[#ef6c22] text-[#fefcf4] dark:text-[#1a0b05] px-2 py-1.5 text-[11px] font-semibold cursor-pointer"
                         >
                           Facturer
                         </button>

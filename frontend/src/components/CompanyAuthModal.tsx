@@ -12,6 +12,7 @@ interface CompanyAuthModalProps {
   open: boolean;
   initialMode: 'login' | 'register';
   authError?: string | null;
+  authNotice?: string | null;
   onClearError?: () => void;
   onClose: () => void;
   onLogin: (payload: { email: string; password: string }) => Promise<void>;
@@ -41,6 +42,7 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
   open,
   initialMode,
   authError,
+  authNotice,
   onClearError,
   onClose,
   onLogin,
@@ -217,6 +219,14 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
               className="rounded-lg border border-[#c6001e]/40 bg-[#c6001e]/10 px-4 py-2.5 text-xs font-medium text-[#c6001e]"
             >
               {authError}
+            </div>
+          )}
+          {authNotice && (
+            <div
+              role="status"
+              className="rounded-lg border border-green-600/30 bg-green-600/10 px-4 py-2.5 text-xs font-medium text-green-800 dark:text-green-300"
+            >
+              {authNotice}
             </div>
           )}
 
@@ -466,7 +476,7 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#124c2a] py-3 text-sm font-semibold text-white hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-60"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#c2400c] py-3 text-sm font-semibold text-white hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-60"
               >
                 {submitting
                   ? 'Création de l’espace sur mesure...'

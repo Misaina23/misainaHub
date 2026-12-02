@@ -1,13 +1,16 @@
+import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { apiGatewayRouter } from './backend/gateway/router.ts';
+import { ensurePlatformOrganization } from './backend/shared/store.ts';
 
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT || 3000);
   const isProd = process.env.NODE_ENV === 'production';
 
+  ensurePlatformOrganization();
   app.use('/api/v1', apiGatewayRouter);
 
   if (!isProd) {

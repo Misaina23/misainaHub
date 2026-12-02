@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { PaginatedTableBody } from './PaginatedTableBody';
 import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
@@ -332,7 +333,7 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
   // Table search & pagination
   const [tableQuery, setTableQuery] = useState('');
   const [page, setPage] = useState(0);
-  const pageSize = 25;
+  const pageSize = 4;
 
   // BI Analyst Q&A
   const [qaInput, setQaInput] = useState('');
@@ -539,7 +540,7 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#124c2a] px-5 py-2.5 text-xs font-semibold text-white cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg bg-[#c2400c] px-5 py-2.5 text-xs font-semibold text-white cursor-pointer"
             >
               <UploadCloud className="w-4 h-4" />
               Choisir un fichier depuis cet appareil
@@ -643,7 +644,7 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
                 <button
                   type="button"
                   onClick={() => handleExportCleanExcel(activeDataset)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#124c2a] px-3.5 py-2 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#c2400c] px-3.5 py-2 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Excel propre (.xlsx)
@@ -1010,7 +1011,7 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
                       <th className="py-2.5 text-right font-medium">Vides</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                  <PaginatedTableBody columnCount={6} resetKey={activeDataset.id}>
                     {activeDataset.columns.map((col) => {
                       const badge = renderSemanticBadge(col.semanticType);
                       return (
@@ -1036,7 +1037,7 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
                         </tr>
                       );
                     })}
-                  </tbody>
+                  </PaginatedTableBody>
                 </table>
               </div>
             </div>

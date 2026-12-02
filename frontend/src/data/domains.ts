@@ -117,6 +117,15 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     modules: ['Matrice rôles & permissions', 'Journal d’audit horodaté', 'Sessions avec expiration', 'Cloisonnement multi-entreprises', 'Contrôles par ressource/action', 'État de santé API'],
     moduleGroup: 'Administration & RBAC',
   },
+  {
+    id: 'locations-transport',
+    number: '13',
+    name: 'Locations & Transport',
+    moduleCount: 1,
+    summary: 'Catalogue privé de logements et véhicules, disponibilité, contrats de location et demandes de clients inscrits, sans réservation publique.',
+    modules: ['Logements et chambres', 'Motos et voitures', 'Tarifs jour / mois / trajet', 'Disponibilités', 'Contrats et demandes clients'],
+    moduleGroup: 'Ventes & CRM',
+  },
 ];
 
 export const TARGET_PROFILES = [

@@ -3,6 +3,7 @@ import { CompanyAuthModal } from './components/CompanyAuthModal';
 import { ErpWorkspace, type WorkspaceSection } from './components/ErpWorkspace';
 import { LandingPage } from './components/LandingPage';
 import { MhubIntroOverlay } from './components/BrandLogos';
+import { apiUrl } from './api';
 import type { ErpModuleKey, ErpStatePayload, HealthPayload } from './types/erp';
 import type { StructureType } from './data/modules';
 
@@ -21,6 +22,7 @@ export default function App() {
   const [realMemberId, setRealMemberId] = useState<string>('');
   const [activeMemberId, setActiveMemberId] = useState<string>('');
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
   const [showWorkspace, setShowWorkspace] = useState(false);
@@ -58,7 +60,7 @@ export default function App() {
       setLoading(true);
       setError(null);
       try {
-        const meRes = await fetch('/api/v1/auth/me', {
+        const meRes = await fetch(apiUrl('/api/v1/auth/me'), {
           headers: { Authorization: 'Bearer ' + token },
         });
         if (meRes.status === 401) {
@@ -92,7 +94,7 @@ export default function App() {
 
   const fetchHealth = useCallback(async () => {
     try {
-      const response = await fetch('/api/v1/health');
+      const response = await fetch(apiUrl('/api/v1/health'));
       if (!response.ok) throw new Error(`Erreur santé API (${response.status})`);
       setHealthState((await response.json()) as HealthPayload);
     } catch (err) {
@@ -115,6 +117,7 @@ export default function App() {
         'entraide',
         'permissions',
         'architecture',
+        'platform-admin',
       ];
       if (initialModule && sections.includes(initialModule as WorkspaceSection)) {
         setActiveSection(initialModule as WorkspaceSection);
@@ -142,7 +145,7 @@ export default function App() {
         'Content-Type': 'application/json',
         Authorization: 'Bearer ' + authToken,
       };
-      const response = await fetch(url, {
+      const response = await fetch(apiUrl(url), {
         method,
         headers,
         body: method === 'DELETE' ? undefined : JSON.stringify(body),
@@ -183,6 +186,7 @@ export default function App() {
     setActiveMemberId(payload.memberId);
     setErpState(payload.state);
     setAuthError(null);
+    setAuthNotice(null);
     setAuthModalOpen(false);
     setShowWorkspace(true);
     void fetchHealth();
@@ -190,8 +194,9 @@ export default function App() {
 
   const handleLogin = async (payload: { email: string; password: string }) => {
     setAuthError(null);
+    setAuthNotice(null);
     try {
-      const response = await fetch('/api/v1/auth/login', {
+      const response = await fetch(apiUrl('/api/v1/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -220,8 +225,9 @@ export default function App() {
     enabledModules: ErpModuleKey[];
   }) => {
     setAuthError(null);
+    setAuthNotice(null);
     try {
-      const response = await fetch('/api/v1/organizations', {
+      const response = await fetch(apiUrl('/api/v1/organizations'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -231,9 +237,8 @@ export default function App() {
         setAuthError(result.error || 'Création impossible.');
         return;
       }
-      applyAuthenticatedSession(
-        (await response.json()) as { token: string; memberId: string; state: ErpStatePayload }
-      );
+      const result = (await response.json()) as { message?: string };
+      setAuthNotice(result.message || 'Votre demande a été envoyée pour validation.');
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Création impossible.');
     }
@@ -243,7 +248,7 @@ export default function App() {
     const token = authToken;
     clearSessionState();
     if (token) {
-      await fetch('/api/v1/auth/logout', {
+      await fetch(apiUrl('/api/v1/auth/logout'), {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token },
       }).catch(() => undefined);
@@ -254,8 +259,13 @@ export default function App() {
   const openAuth = (mode: 'login' | 'register') => {
     setAuthModalMode(mode);
     setAuthError(null);
+    setAuthNotice(null);
     setAuthModalOpen(true);
   };
+  const clearAuthMessages = useCallback(() => {
+    setAuthError(null);
+    setAuthNotice(null);
+  }, []);
 
   return (
     <>
@@ -267,6 +277,7 @@ export default function App() {
       {isAuthenticated && showWorkspace ? (
         <ErpWorkspace
           theme={theme}
+          authToken={authToken || ''}
           onToggleTheme={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))}
           onExitErp={() => setShowWorkspace(false)}
           onLogout={() => void handleLogout()}
@@ -300,7 +311,8 @@ export default function App() {
         open={authModalOpen}
         initialMode={authModalMode}
         authError={authError}
-        onClearError={() => setAuthError(null)}
+        authNotice={authNotice}
+        onClearError={clearAuthMessages}
         onClose={() => setAuthModalOpen(false)}
         onLogin={handleLogin}
         onCreateWorkspace={handleCreateWorkspace}

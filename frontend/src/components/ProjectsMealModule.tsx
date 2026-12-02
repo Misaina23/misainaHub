@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { PaginatedTableBody } from './PaginatedTableBody';
 import {
   ArrowLeft,
   ArrowRight,
@@ -724,7 +725,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
             <button
               type="button"
               onClick={() => setShowLogForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#124c2a] px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#c2400c] px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
             >
               <MessageSquarePlus className="w-3.5 h-3.5" />
               Enregistrer un retour / leçon
@@ -927,7 +928,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                 <button
                   type="submit"
                   disabled={busyAction === 'add-meal-prj'}
-                  className="rounded-lg bg-[#124c2a] text-white px-5 py-2 text-sm font-semibold cursor-pointer whitespace-nowrap"
+                  className="rounded-lg bg-[#c2400c] text-white px-5 py-2 text-sm font-semibold cursor-pointer whitespace-nowrap"
                 >
                   Créer le Projet
                 </button>
@@ -1030,7 +1031,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                               setActivityFormProjectId(isAddingActivity ? null : prj.id);
                               setActIndicatorId(prjIndicators[0]?.id || indicators[0]?.id || '');
                             }}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#124c2a] text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#c2400c] text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             + Activité
@@ -1144,7 +1145,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                             <button
                               type="submit"
                               disabled={busyAction === `add-meal-act-${prj.id}`}
-                              className="flex-1 rounded-lg bg-[#124c2a] text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                              className="flex-1 rounded-lg bg-[#c2400c] text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
                             >
                               Ajouter
                             </button>
@@ -1359,7 +1360,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                                     <button
                                       type="submit"
                                       disabled={busyAction === 'add-meal-report'}
-                                      className="w-full rounded bg-[#124c2a] text-white py-1.5 text-xs font-semibold cursor-pointer"
+                                      className="w-full rounded bg-[#c2400c] text-white py-1.5 text-xs font-semibold cursor-pointer"
                                     >
                                       Enregistrer le rapport d’activité
                                     </button>
@@ -1537,7 +1538,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                 <button
                   type="submit"
                   disabled={busyAction === 'add-meal-ind'}
-                  className="rounded-lg bg-[#124c2a] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
+                  className="rounded-lg bg-[#c2400c] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
                 >
                   Enregistrer l’indicateur
                 </button>
@@ -1711,7 +1712,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                         <button
                           type="submit"
                           disabled={busyAction === `upd-meal-${ind.id}`}
-                          className="rounded-lg bg-[#124c2a] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
+                          className="rounded-lg bg-[#c2400c] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
                         >
                           Actualiser
                         </button>
@@ -1770,7 +1771,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                       <th className="px-4 py-3 font-medium text-right">Atteinte</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                  <PaginatedTableBody columnCount={6} resetKey={projectBudgetData.projInvoices.length}>
                     {baselineComparisonRows.map((row) => (
                       <tr key={row.ind.id} className="hover:bg-[#fcf7e8]/50 dark:hover:bg-white/[0.02]">
                         <td className="px-4 py-3">
@@ -1827,7 +1828,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                         </td>
                       </tr>
                     ))}
-                  </tbody>
+                  </PaginatedTableBody>
                 </table>
               </div>
             )}
@@ -2008,7 +2009,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                 <button
                   type="submit"
                   disabled={busyAction === 'add-meal-report'}
-                  className="rounded-lg bg-[#124c2a] text-white px-5 py-2 text-xs font-semibold cursor-pointer"
+                  className="rounded-lg bg-[#c2400c] text-white px-5 py-2 text-xs font-semibold cursor-pointer"
                 >
                   Publier le Rapport d’Activité
                 </button>
@@ -2074,7 +2075,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                         <button
                           type="button"
                           onClick={() => onNavigateSection?.('documents')}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#124c2a]/15 text-[#124c2a] dark:text-[#4da46b] px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#c2400c]/15 text-[#124c2a] dark:text-[#4da46b] px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
                         >
                           <FileCheck2 className="w-3.5 h-3.5" />
                           DocuSign {rpt.linkedDocumentRef}
@@ -2446,7 +2447,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
               <button
                 type="submit"
                 disabled={busyAction === 'add-meal-log'}
-                className="rounded-lg bg-[#124c2a] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
+                className="rounded-lg bg-[#c2400c] text-white px-4 py-2 text-sm font-semibold cursor-pointer"
               >
                 Enregistrer la fiche MEAL
               </button>
@@ -2714,7 +2715,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                         <button
                           type="submit"
                           disabled={busyAction === `prj-tranche-${f.id}`}
-                          className="rounded bg-[#124c2a] text-white px-3 py-1 text-xs font-semibold cursor-pointer"
+                          className="rounded bg-[#c2400c] text-white px-3 py-1 text-xs font-semibold cursor-pointer"
                         >
                           Valider
                         </button>
@@ -2749,7 +2750,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                       <th className="py-2 font-medium text-right">Encaissement</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                  <PaginatedTableBody columnCount={7} resetKey={baselineComparisonRows.length}>
                     {projectBudgetData.projInvoices.map((inv) => {
                       const method = invPayMethod[inv.id] || inv.paymentMethod || 'MVola';
                       return (
@@ -2819,7 +2820,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                                       });
                                     });
                                   }}
-                                  className="rounded bg-[#124c2a] text-white px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                                  className="rounded bg-[#c2400c] text-white px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
                                 >
                                   Encaisser
                                 </button>
@@ -2831,7 +2832,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
                         </tr>
                       );
                     })}
-                  </tbody>
+                  </PaginatedTableBody>
                 </table>
               </div>
             )}

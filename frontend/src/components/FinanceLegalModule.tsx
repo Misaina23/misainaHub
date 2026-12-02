@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { PaginatedTableBody } from './PaginatedTableBody';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -360,7 +361,7 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
             <button
               type="button"
               onClick={() => setShowFundingForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#140e0a] px-3.5 py-2 text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] text-white dark:text-[#140e0a] px-3.5 py-2 text-xs font-semibold cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Financement / Subvention
@@ -580,7 +581,7 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
               <button
                 type="submit"
                 disabled={busyAction === 'add-funding'}
-                className="rounded-lg bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#140e0a] px-4 py-2 text-sm font-semibold cursor-pointer disabled:opacity-50"
+                className="rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] text-white dark:text-[#140e0a] px-4 py-2 text-sm font-semibold cursor-pointer disabled:opacity-50"
               >
                 Enregistrer le financement
               </button>
@@ -704,7 +705,7 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
                           <button
                             type="submit"
                             disabled={busyAction === `tranche-${f.id}`}
-                            className="rounded-lg bg-[#124c2a] dark:bg-[#4da46b] text-white dark:text-[#140e0a] px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                            className="rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] text-white dark:text-[#140e0a] px-3 py-1.5 text-xs font-semibold cursor-pointer"
                           >
                             Valider l’encaissement
                           </button>
@@ -744,7 +745,7 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
                       <th className="py-2 font-medium text-right">État</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                  <PaginatedTableBody columnCount={5} resetKey={erpState.invoices.length}>
                     {erpState.invoices.slice(0, 10).map((inv) => (
                       <tr key={inv.id}>
                         <td className="py-2.5 font-mono font-semibold">{inv.invoiceNumber}</td>
@@ -775,7 +776,7 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
                         </td>
                       </tr>
                     ))}
-                  </tbody>
+                  </PaginatedTableBody>
                 </table>
               </div>
             )}
@@ -937,7 +938,7 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
                       <th className="py-2 font-medium text-right">Exécution</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                  <PaginatedTableBody columnCount={6} resetKey={fundingExecutionRows.length}>
                     {fundingExecutionRows.map((row) => (
                       <tr key={row.funding.id}>
                         <td className="py-2.5">
@@ -983,7 +984,7 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
                         </td>
                       </tr>
                     ))}
-                  </tbody>
+                  </PaginatedTableBody>
                 </table>
               </div>
             )}
@@ -1011,7 +1012,7 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
                       <th className="py-2 font-medium text-right">État</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                  <PaginatedTableBody columnCount={5} resetKey={expenses.length}>
                     {expenses.map((exp) => (
                       <tr key={exp.id}>
                         <td className="py-2.5 font-mono text-xs font-semibold">
@@ -1095,7 +1096,7 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
                         </td>
                       </tr>
                     ))}
-                  </tbody>
+                  </PaginatedTableBody>
                 </table>
               </div>
             )}
@@ -1280,7 +1281,7 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
                           <button
                             type="button"
                             onClick={() => onNavigateSection('documents')}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#124c2a]/30 px-2.5 py-1 text-xs font-mono font-semibold text-[#124c2a] dark:text-[#4da46b] hover:bg-[#124c2a]/10 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#124c2a]/30 px-2.5 py-1 text-xs font-mono font-semibold text-[#124c2a] dark:text-[#4da46b] hover:bg-[#c2400c]/10 cursor-pointer"
                           >
                             <FileSignature className="w-3.5 h-3.5" />
                             {c.linkedDocumentRef}

@@ -192,6 +192,11 @@ services:
       NODE_ENV: production
       SERVICE_NAME: gateway
       PORT: 3000
+      SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:?Configurez SUPER_ADMIN_EMAIL dans .env}
+      SUPER_ADMIN_NAME: ${SUPER_ADMIN_NAME:-Administrateur MisainaHUB}
+      SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:?Configurez SUPER_ADMIN_PASSWORD dans .env}
+      PLATFORM_ORGANIZATION_NAME: ${PLATFORM_ORGANIZATION_NAME:-MisainaHUB}
+      PLATFORM_ORGANIZATION_CITY: ${PLATFORM_ORGANIZATION_CITY:-Antananarivo}
       PGHOST: postgres
       PGDATABASE: ${PGDATABASE:-misainahub_erp}
       PGUSER: ${PGUSER:-misainahub_app}
