@@ -78,7 +78,12 @@ interface ErpWorkspaceProps {
   loading: boolean;
   error: string | null;
   onRefresh: () => Promise<void>;
-  onApiMutate: (url: string, method: 'POST' | 'PATCH', body: Record<string, unknown>) => Promise<void>;
+  onDismissError: () => void;
+  onApiMutate: (
+    url: string,
+    method: 'POST' | 'PATCH' | 'DELETE',
+    body: Record<string, unknown>
+  ) => Promise<void>;
 }
 
 const RESOURCE_LABELS: Array<{
@@ -142,6 +147,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   loading,
   error,
   onRefresh,
+  onDismissError,
   onApiMutate,
 }) => {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -167,6 +173,24 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   const [skuName, setSkuName] = useState('');
   const [skuQty, setSkuQty] = useState('15');
   const [skuPrice, setSkuPrice] = useState('350000');
+  const [skuCategory, setSkuCategory] = useState('Équipement');
+  const [skuWarehouse, setSkuWarehouse] = useState<string>('Antananarivo - Analakely');
+  const [skuThreshold, setSkuThreshold] = useState('5');
+  const [skuSupplier, setSkuSupplier] = useState('Fournisseur Mada');
+
+  const WAREHOUSES = ['Antananarivo - Analakely', 'Tamatave - Port', 'Antsirabe - Zone Ind.'];
+  const SKU_CATEGORIES = [
+    'Équipement',
+    'Matériel',
+    'Fournitures de bureau',
+    'Produits d’entretien',
+    'Denrées alimentaires',
+    'Semences & Intrants',
+    'Articles scolaires',
+    'Kit Santé / WASH',
+    'Informatique',
+    'Mobilier',
+  ];
 
   const realMember = useMemo(() => {
     if (!erpState) return null;
@@ -281,16 +305,24 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   const runAction = async (
     key: string,
     url: string,
-    method: 'POST' | 'PATCH',
+    method: 'POST' | 'PATCH' | 'DELETE',
     body: Record<string, unknown>
-  ) => {
+  ): Promise<boolean> => {
     setBusyAction(key);
     try {
       await onApiMutate(url, method, body);
+      return true;
+    } catch {
+      // Error is already surfaced in the banner by onApiMutate; signal failure
+      // so callers keep the user's input instead of resetting/closing.
+      return false;
     } finally {
       setBusyAction(null);
     }
   };
+
+  const runModuleAction = (...args: Parameters<typeof runAction>): Promise<void> =>
+    runAction(...args).then(() => undefined);
 
   const handleQuickSellFromInventory = (inventoryItemId: string) => {
     setSalesQuickPrefill({
@@ -304,16 +336,17 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   const handleCreateSku = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!skuCode.trim() || !skuName.trim()) return;
-    await runAction('add-sku', '/api/v1/inventory/items', 'POST', {
+    const ok = await runAction('add-sku', '/api/v1/inventory/items', 'POST', {
       sku: skuCode,
       name: skuName,
-      category: 'Équipement',
-      warehouse: 'Antananarivo - Analakely',
+      category: skuCategory,
+      warehouse: skuWarehouse,
       quantityOnHand: Number(skuQty),
-      reorderThreshold: 5,
+      reorderThreshold: Number(skuThreshold) || 5,
       unitPriceMga: Number(skuPrice),
-      supplierName: 'Fournisseur Mada',
+      supplierName: skuSupplier.trim() || 'Fournisseur Local',
     });
+    if (!ok) return;
     setSkuCode('');
     setSkuName('');
     setShowSkuForm(false);
@@ -322,10 +355,11 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   const handleCreateRole = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRoleName.trim()) return;
-    await runAction('add-role', '/api/v1/rbac/roles', 'POST', {
+    const ok = await runAction('add-role', '/api/v1/rbac/roles', 'POST', {
       name: newRoleName.trim(),
       description: newRoleDesc.trim() || 'Rôle personnalisé',
     });
+    if (!ok) return;
     setNewRoleName('');
     setNewRoleDesc('');
   };
@@ -333,13 +367,14 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   const handleInviteMember = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inviteName.trim() || !inviteEmail.trim() || invitePassword.length < 6) return;
-    await runAction('add-member', '/api/v1/rbac/members', 'POST', {
+    const ok = await runAction('add-member', '/api/v1/rbac/members', 'POST', {
       fullName: inviteName.trim(),
       email: inviteEmail.trim(),
       password: invitePassword,
       department: inviteDept.trim(),
       roleId: inviteRoleId,
     });
+    if (!ok) return;
     setInviteName('');
     setInviteEmail('');
     setInvitePassword('');
@@ -589,13 +624,23 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
           {error && (
             <div className="rounded-lg border border-[#c6001e]/40 bg-[#c6001e]/10 px-4 py-3 text-sm text-[#c6001e] flex items-center justify-between gap-4">
               <span>{error}</span>
-              <button
-                type="button"
-                onClick={() => void onRefresh()}
-                className="underline font-semibold cursor-pointer"
-              >
-                Actualiser
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void onRefresh()}
+                  className="underline font-semibold cursor-pointer"
+                >
+                  Actualiser
+                </button>
+                <button
+                  type="button"
+                  onClick={onDismissError}
+                  aria-label="Fermer le message d’erreur"
+                  className="p-1 rounded hover:bg-[#c6001e]/20 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           )}
 
@@ -995,7 +1040,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     canCreate={can('rh_paie', 'create')}
                     canUpdate={can('rh_paie', 'update')}
                     busyAction={busyAction}
-                    onRunAction={runAction}
+                    onRunAction={runModuleAction}
                     onSelectPayslip={(entry) => setSelectedPayslip(entry)}
                     onNavigateSection={(section) => onChangeSection(section)}
                   />
@@ -1020,7 +1065,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     canCrmUpdate={can('crm', 'update')}
                     busyAction={busyAction}
                     quickPrefill={salesQuickPrefill}
-                    onRunAction={runAction}
+                    onRunAction={runModuleAction}
                     onNavigateDocuments={() => onChangeSection('documents')}
                   />
                 ))}
@@ -1067,7 +1112,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     {showSkuForm && can('achats_stocks', 'create') && (
                       <form
                         onSubmit={handleCreateSku}
-                        className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+                        className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end"
                       >
                         <div>
                           <label className="block text-xs font-medium mb-1">Code SKU</label>
@@ -1090,6 +1135,34 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                           />
                         </div>
                         <div>
+                          <label className="block text-xs font-medium mb-1">Entrepôt</label>
+                          <select
+                            value={skuWarehouse}
+                            onChange={(e) => setSkuWarehouse(e.target.value)}
+                            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+                          >
+                            {WAREHOUSES.map((w) => (
+                              <option key={w} value={w}>
+                                {w}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium mb-1">Catégorie</label>
+                          <select
+                            value={skuCategory}
+                            onChange={(e) => setSkuCategory(e.target.value)}
+                            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+                          >
+                            {SKU_CATEGORIES.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
                           <label className="block text-xs font-medium mb-1">Qté &amp; Prix MGA</label>
                           <div className="flex gap-2">
                             <input
@@ -1105,6 +1178,24 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                               className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-2 py-2 text-sm font-mono"
                             />
                           </div>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium mb-1">Seuil de réappro</label>
+                          <input
+                            type="number"
+                            value={skuThreshold}
+                            onChange={(e) => setSkuThreshold(e.target.value)}
+                            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm font-mono"
+                          />
+                        </div>
+                        <div className="lg:col-span-2">
+                          <label className="block text-xs font-medium mb-1">Fournisseur</label>
+                          <input
+                            value={skuSupplier}
+                            onChange={(e) => setSkuSupplier(e.target.value)}
+                            placeholder="ex: Fournisseur Mada"
+                            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+                          />
                         </div>
                         <button
                           type="submit"
@@ -1268,7 +1359,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     canUpdateFinance={can('finance_juridique', 'update')}
                     canApproveSales={can('ventes_factures', 'approve')}
                     busyAction={busyAction}
-                    onRunAction={runAction}
+                    onRunAction={runModuleAction}
                     onNavigateSection={(section) => onChangeSection(section)}
                   />
                 ))}
@@ -1287,7 +1378,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     canCreate={can('finance_juridique', 'create')}
                     canUpdate={can('finance_juridique', 'update')}
                     busyAction={busyAction}
-                    onRunAction={runAction}
+                    onRunAction={runModuleAction}
                     onNavigateSection={(section) => onChangeSection(section)}
                   />
                 ))}
@@ -1303,7 +1394,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     erpState={erpState}
                     canCreate={can('bigdata_bi', 'create')}
                     busyAction={busyAction}
-                    onRunAction={runAction}
+                    onRunAction={runModuleAction}
                   />
                 ))}
 
@@ -1321,7 +1412,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     canUpdate={can('documents_sign', 'update')}
                     canApprove={can('documents_sign', 'approve')}
                     busyAction={busyAction}
-                    onRunAction={runAction}
+                    onRunAction={runModuleAction}
                   />
                 ))}
 
@@ -1338,7 +1429,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     canUpdate={can('entraide_social', 'update')}
                     canApprove={can('entraide_social', 'approve')}
                     busyAction={busyAction}
-                    onRunAction={runAction}
+                    onRunAction={runModuleAction}
                   />
                 ))}
 
@@ -1406,7 +1497,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                                 {mod.description}
                               </div>
                               <div className="font-mono text-[10px] text-[#706052] dark:text-[#ada393]">
-                                {mod.microservice}
+                                {mod.moduleGroup}
                               </div>
                             </div>
                           </label>
@@ -1704,15 +1795,16 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                 </div>
               )}
 
-              {/* 8. DOCKER & MICROSERVICES TOPOLOGY */}
+              {/* 8. Runtime architecture */}
               {activeSection === 'architecture' && (
                 <div className="space-y-6">
                   <div>
                     <h2 className="font-display text-xl font-bold">
-                      Architecture Microservices Docker &amp; PostgreSQL 16
+                      Architecture technique
                     </h2>
                     <p className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-                      Chaque domaine métier est isolé dans son propre microservice Docker et schéma PostgreSQL multi-tenant.
+                      Le gateway actuel exécute les modules ERP dans un monolithe modulaire et conserve les données dans un fichier JSON persistant.
+                      Les schémas PostgreSQL et les conteneurs de services sont présents dans le dépôt, mais ne sont pas utilisés par le gateway.
                     </p>
                   </div>
 
@@ -1750,14 +1842,13 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                       <span>MisainaHUB</span>
                     </div>
                     <pre className="text-xs font-mono overflow-x-auto leading-relaxed">
-{`# Lancer toute la stack PostgreSQL 16 + Redis + 8 Microservices + API Gateway + Nginx
+{`# Lancer l’environnement Docker (gateway, interface et services de démonstration)
 docker compose up --build -d
 
-# Isolation multi-entreprises, modules actifs, Signature & Entraide :
-# - auth_svc.organizations (enabled_modules) / roles / role_permissions / users
-# - bigdata_svc.ingestion_pipelines / predictive_snapshots
-# - docs_svc.documents | entraide_svc.trainings & distributions
-# - Authorization: Bearer <token> vérifié sur chaque route API`}
+# Le gateway utilise ./backend/shared/store.ts et le volume Docker misainahub_data.
+# PostgreSQL et Redis sont des composants préparés, pas encore les magasins du gateway.
+# L’interface web expose l’ERP complet ; l’APK est réservée aux employés liés,
+# avec accès RH personnel et Documents.`}
                     </pre>
                   </div>
                 </div>

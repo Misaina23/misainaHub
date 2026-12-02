@@ -32,7 +32,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [showGateway, setShowGateway] = useState(false);
+  const [showGateway, setShowGateway] = useState(!apiUrl);
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async () => {
@@ -60,13 +60,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
         <View style={styles.heroBlock}>
           <Text style={[styles.kicker, { color: palette.highlight }]}>
-            APK EMPLOYÉ · SÉCURITÉ · TERRAIN
+            APK EMPLOYÉ · RH · DOCUMENTS
           </Text>
           <Text style={[styles.title, { color: palette.fg }]}>
             Votre quotidien RH &amp; terrain dans la poche.
           </Text>
           <Text style={[styles.subtitle, { color: palette.mutedFg }]}>
-            Connectez-vous avec votre compte collaborateur, agent de sécurité, ONG, agent public ou client créé dans votre organisation MisainaHUB.
+            Réservée aux collaborateurs dont le compte est lié à un dossier employé dans MisainaHUB.
           </Text>
         </View>
 
@@ -151,7 +151,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           {showGateway && (
             <View style={{ marginTop: 8 }}>
               <Text style={[styles.label, { color: palette.mutedFg, fontSize: 11 }]}>
-                Passerelle API (ex: http://192.168.1.10:3000 ou URL Cloud)
+                URL de l’API de production (HTTPS) ou URL locale pour les tests
               </Text>
               <TextInput
                 value={apiUrl}
@@ -182,7 +182,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </Text>
           <Text style={[styles.diffText, { color: palette.mutedFg }]}>
             • Plateforme Web : comptabilité PCG 2005, stocks, Big Data IA &amp; paramétrage RBAC.{'\n'}
-            • APK Mobile Expo : QR Pass oubli badge, scan sécurité caméra, congés, fiches de paie, échanges collègues, formulaires &amp; réunions.
+            • APK Mobile Expo : espace employé lié, accès limité aux informations RH personnelles et aux documents.
           </Text>
         </View>
 

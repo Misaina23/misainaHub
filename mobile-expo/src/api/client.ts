@@ -1,10 +1,10 @@
 import * as SecureStore from 'expo-secure-store';
-import type { MobileErpState, QrPassPayload } from '../types/mobile';
+import type { MobileErpState } from '../types/mobile';
 
 const TOKEN_KEY = 'misainahub_mobile_token';
 const BASE_URL_KEY = 'misainahub_mobile_api_url';
 
-export const DEFAULT_API_BASE_URL = 'https://ais-dev-v5d72nqwd2ol7cvvuzuxsy-75678423204.europe-west3.run.app';
+export const DEFAULT_API_BASE_URL = '';
 
 export async function getStoredApiUrl(): Promise<string> {
   try {
@@ -49,7 +49,6 @@ async function apiRequest<T>(
   options: {
     method?: 'GET' | 'POST' | 'PATCH';
     token?: string | null;
-    impersonateMemberId?: string;
     body?: Record<string, unknown>;
   } = {}
 ): Promise<T> {
@@ -60,10 +59,6 @@ async function apiRequest<T>(
   if (options.token) {
     headers.Authorization = `Bearer ${options.token}`;
   }
-  if (options.impersonateMemberId) {
-    headers['x-impersonate-member-id'] = options.impersonateMemberId;
-  }
-
   const res = await fetch(`${cleanBase}${path}`, {
     method: options.method || 'GET',
     headers,
@@ -81,19 +76,13 @@ export const mobileApi = {
   login: (baseUrl: string, email: string, password: string) =>
     apiRequest<{ token: string; memberId: string; state: MobileErpState }>(
       baseUrl,
-      '/api/v1/auth/login',
+      '/api/v1/mobile/auth/login',
       { method: 'POST', body: { email, password } }
     ),
 
   fetchMe: (baseUrl: string, token: string) =>
-    apiRequest<{ memberId: string; state: MobileErpState }>(baseUrl, '/api/v1/auth/me', {
+    apiRequest<{ memberId: string; state: MobileErpState }>(baseUrl, '/api/v1/mobile/me', {
       token,
-    }),
-
-  fetchMyQrPass: (baseUrl: string, token: string, impersonateMemberId?: string) =>
-    apiRequest<QrPassPayload>(baseUrl, '/api/v1/mobile/my-qr-pass', {
-      token,
-      impersonateMemberId,
     }),
 
   mutate: (
@@ -101,13 +90,11 @@ export const mobileApi = {
     token: string,
     path: string,
     method: 'POST' | 'PATCH',
-    body: Record<string, unknown>,
-    impersonateMemberId?: string
+    body: Record<string, unknown>
   ) =>
     apiRequest<MobileErpState>(baseUrl, path, {
       method,
       token,
-      impersonateMemberId,
       body,
     }),
 };

@@ -15,6 +15,7 @@ export interface OrgMember {
   department: string;
   status: 'active' | 'invited' | 'suspended';
   joinedAt: string;
+  employeeId?: string;
 }
 
 export interface OrgRoleDefinition {
@@ -37,6 +38,7 @@ export interface EmployeeRecord {
   ostieNumber: string;
   hireDate: string;
   status: 'active' | 'on_leave' | 'inactive';
+  memberId?: string;
 }
 
 export interface PayrollEntry {

@@ -1,18 +1,13 @@
-# MisainaHUB Mobile Employé & Sécurité (React Native Expo APK)
+# MisainaHUB Mobile Employé
 
-Application mobile compagnon réservée aux **collaborateurs**, **agents de sécurité / accueil**, **équipes terrain ONG**, **agents d'établissements publics** et **clients/partenaires**, connectée en temps réel à la passerelle API `/api/v1/*` de MisainaHUB.
+Application compagnon Expo réservée aux comptes employés associés à un dossier RH dans l’espace de leur organisation. À la connexion, la passerelle vérifie ce lien ; un compte sans dossier employé ne peut pas ouvrir de session mobile.
 
-## Différence Plateforme Web ERP vs APK Mobile
+L’application comprend uniquement :
 
-| Fonctionnalité | Plateforme Web ERP | APK Mobile Expo |
-|---|---|---|
-| Comptabilité PCG 2005, Stocks multi-entrepôts, Big Data IA, Matrice RBAC | Oui (Direction & Admin) | Non (volontairement allégé) |
-| **Espace Spécial Sécurité** (Caméra scan Badge / QR Pass Entrée-Sortie) | Matricule / Manuel | **Caméra temps réel (`expo-camera`) + Scan instantané** |
-| **Espace Spécial QR Code Employé** (en cas d’oubli du badge physique) | — | **QR Pass dynamique quotidien chiffré `MHQR:...`** |
-| **Vie RH & Demandes de Congés** (soumission, statut, paie IRSA, contrats) | Gestion complète RH | **Demande 1-clic, suivi statut, fiche de paie mobile** |
-| **Échange de Documents entre Collègues & Téléchargement Admin** | Coffre & Visa Direction | **Partage pair-à-pair, accusé réception, PDF/Imprimable & Signature employé** |
-| **Espace Réunions & Notifications** | Audit & Agenda | **Convocations, RSVP, lien visio & notifications push/boîte** |
-| **Espace Spécial Adaptatif** (`ONG`, `Public`, `Entreprise`, `Client`) | Tous modules | **Interface simplifiée ciblée terrain / agent / client** |
+- **RH et congés** : consulter ses informations RH, déposer une demande et, si le rôle le permet, traiter les demandes autorisées.
+- **Documents** : consulter les documents qui concernent l’employé, partager un document avec un collègue, en accuser réception ou signer les documents qui lui sont destinés.
+
+Les autres modules ERP — ventes, CRM, stocks, projets, finance, Big Data, entraide et administration — restent accessibles uniquement depuis l’interface web selon les permissions du compte. Le gateway refuse aussi les routes hors périmètre lorsqu’une session mobile est utilisée.
 
 ## Lancer en développement (Expo Go)
 
@@ -22,7 +17,9 @@ npm install
 npx expo start
 ```
 
-## Générer l'APK Android (EAS Build)
+Configurez l’URL de la passerelle API dans l’écran de connexion ; aucune URL de développement ou de production n’est intégrée par défaut.
+
+## Générer l’APK Android (EAS Build)
 
 ```bash
 cd mobile-expo
@@ -31,4 +28,4 @@ eas login
 eas build -p android --profile preview
 ```
 
-Le profil `preview` dans `eas.json` est déjà configuré avec `"buildType": "apk"` pour produire directement un fichier `.apk` installable sur Android.
+Le profil `preview` dans `eas.json` produit un APK Android installable.

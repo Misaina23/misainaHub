@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -10,14 +10,10 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import {
-  Bell,
   CalendarDays,
-  Compass,
   FileText,
   LogOut,
   Moon,
-  QrCode,
-  ScanLine,
   Sun,
 } from 'lucide-react-native';
 import { PALETTES, type ThemeMode } from './src/theme';
@@ -28,17 +24,14 @@ import {
   saveApiUrl,
   saveToken,
 } from './src/api/client';
-import type { MobileErpState, QrPassPayload } from './src/types/mobile';
+import type { MobileErpState } from './src/types/mobile';
 import { MhubSplashAnimation } from './src/components/MhubSplashAnimation';
 import { MhubLogoMark } from './src/components/MhubLogoHeader';
 import { LoginScreen } from './src/screens/LoginScreen';
-import { QrPassAndSecurityScreen } from './src/screens/QrPassAndSecurityScreen';
 import { LeavesAndHrScreen } from './src/screens/LeavesAndHrScreen';
 import { DocumentsPeerScreen } from './src/screens/DocumentsPeerScreen';
-import { MeetingsAndNotifsScreen } from './src/screens/MeetingsAndNotifsScreen';
-import { StructureSpaceScreen } from './src/screens/StructureSpaceScreen';
 
-type MobileTab = 'pass' | 'hr' | 'docs' | 'meetings' | 'space';
+type MobileTab = 'hr' | 'docs';
 
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>('light');
@@ -47,8 +40,7 @@ export default function App() {
   const [token, setToken] = useState<string | null>(null);
   const [memberId, setMemberId] = useState('');
   const [erpState, setErpState] = useState<MobileErpState | null>(null);
-  const [qrPass, setQrPass] = useState<QrPassPayload | null>(null);
-  const [activeTab, setActiveTab] = useState<MobileTab>('pass');
+  const [activeTab, setActiveTab] = useState<MobileTab>('hr');
   const [booting, setBooting] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -64,6 +56,7 @@ export default function App() {
           setToken(savedToken);
           setMemberId(me.memberId);
           setErpState(me.state);
+          setActiveTab(me.state.enabledModules.includes('hr') ? 'hr' : 'docs');
         } catch {
           await saveToken(null);
         }
@@ -72,32 +65,19 @@ export default function App() {
     })();
   }, []);
 
-  const refreshQrPass = useCallback(async () => {
-    if (!token || !apiUrl) return;
-    try {
-      const pass = await mobileApi.fetchMyQrPass(apiUrl, token);
-      setQrPass(pass);
-    } catch {
-      // ignore
-    }
-  }, [apiUrl, token]);
-
   const handleLogin = async (email: string, password: string) => {
     setAuthError(null);
+    if (!apiUrl.trim()) {
+      setAuthError('Configurez d’abord l’URL de la passerelle API.');
+      return;
+    }
     try {
       const res = await mobileApi.login(apiUrl, email, password);
       await saveToken(res.token);
       setToken(res.token);
       setMemberId(res.memberId);
       setErpState(res.state);
-      const role = res.state.roles.find(
-        (r) => r.id === res.state.members.find((m) => m.id === res.memberId)?.roleId
-      );
-      if (role?.id === 'role-client') {
-        setActiveTab('space');
-      } else {
-        setActiveTab('pass');
-      }
+      setActiveTab(res.state.enabledModules.includes('hr') ? 'hr' : 'docs');
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Identifiants invalides.');
     }
@@ -107,7 +87,6 @@ export default function App() {
     await saveToken(null);
     setToken(null);
     setErpState(null);
-    setQrPass(null);
     setMemberId('');
   };
 
@@ -129,16 +108,7 @@ export default function App() {
 
   const activeMember = erpState?.members.find((m) => m.id === memberId) || erpState?.members[0];
   const activeRole = erpState?.roles.find((r) => r.id === activeMember?.roleId);
-  const isSecurityUser =
-    activeRole?.id === 'role-security' ||
-    /sécurité|securite|accueil/i.test(activeRole?.name || '');
   const canApproveLeaves = Boolean(activeRole?.permissions?.conges?.approve);
-
-  const unreadNotifsCount = (erpState?.notifications || []).filter(
-    (n) =>
-      (!n.recipientMemberId || n.recipientMemberId === memberId) &&
-      !n.readByMemberIds.includes(memberId)
-  ).length;
 
   return (
     <SafeAreaProvider>
@@ -179,18 +149,6 @@ export default function App() {
               <MhubLogoMark size={26} palette={palette} />
               <View style={styles.topActions}>
                 <TouchableOpacity
-                  onPress={() => setActiveTab('meetings')}
-                  style={styles.iconBtn}
-                  accessibilityLabel="Notifications"
-                >
-                  <Bell size={19} color={unreadNotifsCount > 0 ? palette.primary : palette.fg} />
-                  {unreadNotifsCount > 0 && (
-                    <View style={[styles.badgeCount, { backgroundColor: palette.primary }]}>
-                      <Text style={styles.badgeCountText}>{unreadNotifsCount}</Text>
-                    </View>
-                  )}
-                </TouchableOpacity>
-                <TouchableOpacity
                   onPress={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
                   style={styles.iconBtn}
                   accessibilityLabel="Thème"
@@ -228,24 +186,11 @@ export default function App() {
 
             {/* Screen Body */}
             <View style={{ flex: 1 }}>
-              {activeTab === 'pass' && (
-                <QrPassAndSecurityScreen
-                  palette={palette}
-                  erpState={erpState}
-                  activeMemberName={activeMember?.fullName || 'Collaborateur'}
-                  isSecurityUser={isSecurityUser}
-                  qrPass={qrPass}
-                  onRefreshQrPass={refreshQrPass}
-                  onScanAttendance={(payload) =>
-                    runMutation('/api/v1/hr/attendance/scan', 'POST', payload)
-                  }
-                />
-              )}
-
-              {activeTab === 'hr' && (
+              {activeTab === 'hr' && erpState.enabledModules.includes('hr') && (
                 <LeavesAndHrScreen
                   palette={palette}
                   erpState={erpState}
+                  activeMemberId={memberId}
                   activeMemberName={activeMember?.fullName || 'Collaborateur'}
                   canApproveLeaves={canApproveLeaves}
                   onSubmitLeave={(payload) => runMutation('/api/v1/hr/leaves', 'POST', payload)}
@@ -255,7 +200,16 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'docs' && (
+              {activeTab === 'hr' && !erpState.enabledModules.includes('hr') && (
+                <View style={styles.disabledModule}>
+                  <Text style={{ color: palette.fg, fontWeight: '700' }}>Module RH non activé</Text>
+                  <Text style={{ color: palette.mutedFg, textAlign: 'center' }}>
+                    Contactez l’administrateur de votre espace pour activer le module RH.
+                  </Text>
+                </View>
+              )}
+
+              {activeTab === 'docs' && erpState.enabledModules.includes('documents') && (
                 <DocumentsPeerScreen
                   palette={palette}
                   erpState={erpState}
@@ -276,28 +230,13 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'meetings' && (
-                <MeetingsAndNotifsScreen
-                  palette={palette}
-                  erpState={erpState}
-                  activeMemberId={memberId}
-                  onCreateMeeting={(payload) => runMutation('/api/v1/meetings', 'POST', payload)}
-                  onRsvpMeeting={(id, response) =>
-                    runMutation(`/api/v1/meetings/${id}/rsvp`, 'PATCH', { response })
-                  }
-                  onMarkNotifRead={(id) =>
-                    runMutation(`/api/v1/notifications/${id}/read`, 'PATCH', {})
-                  }
-                  onMarkAllRead={() => runMutation('/api/v1/notifications/read-all', 'PATCH', {})}
-                />
-              )}
-
-              {activeTab === 'space' && (
-                <StructureSpaceScreen
-                  palette={palette}
-                  erpState={erpState}
-                  activeRoleId={activeRole?.id || 'role-employee'}
-                />
+              {activeTab === 'docs' && !erpState.enabledModules.includes('documents') && (
+                <View style={styles.disabledModule}>
+                  <Text style={{ color: palette.fg, fontWeight: '700' }}>Module Documents non activé</Text>
+                  <Text style={{ color: palette.mutedFg, textAlign: 'center' }}>
+                    Contactez l’administrateur de votre espace pour activer le module Documents.
+                  </Text>
+                </View>
               )}
             </View>
 
@@ -310,15 +249,8 @@ export default function App() {
             >
               {(
                 [
-                  {
-                    key: 'pass',
-                    label: isSecurityUser ? 'Scan Sécu' : 'QR / Sécu',
-                    icon: isSecurityUser ? ScanLine : QrCode,
-                  },
                   { key: 'hr', label: 'RH & Congés', icon: CalendarDays },
                   { key: 'docs', label: 'Documents', icon: FileText },
-                  { key: 'meetings', label: 'Réunions', icon: Bell },
-                  { key: 'space', label: 'Espace', icon: Compass },
                 ] as const
               ).map((tab) => {
                 const Icon = tab.icon;
@@ -363,6 +295,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   topActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  disabledModule: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 24 },
   iconBtn: {
     minWidth: 40,
     minHeight: 40,

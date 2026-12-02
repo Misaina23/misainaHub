@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
+import { CompanyAuthModal } from './components/CompanyAuthModal';
+import { ErpWorkspace, type WorkspaceSection } from './components/ErpWorkspace';
+import { LandingPage } from './components/LandingPage';
 import { MhubIntroOverlay } from './components/BrandLogos';
-import { MobileAppView } from './components/MobileAppView';
-import type { ErpModuleKey, ErpStatePayload } from './types/erp';
+import type { ErpModuleKey, ErpStatePayload, HealthPayload } from './types/erp';
+import type { StructureType } from './data/modules';
 
 const TOKEN_STORAGE_KEY = 'misainahub_session_token';
 
 export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [showIntro, setShowIntro] = useState<boolean>(true);
-
   const [authToken, setAuthToken] = useState<string | null>(() => {
     try {
       return localStorage.getItem(TOKEN_STORAGE_KEY);
@@ -19,17 +21,18 @@ export default function App() {
   const [realMemberId, setRealMemberId] = useState<string>('');
   const [activeMemberId, setActiveMemberId] = useState<string>('');
   const [authError, setAuthError] = useState<string | null>(null);
-
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
+  const [showWorkspace, setShowWorkspace] = useState(false);
+  const [activeSection, setActiveSection] = useState<WorkspaceSection>('dashboard');
   const [erpState, setErpState] = useState<ErpStatePayload | null>(null);
+  const [healthState, setHealthState] = useState<HealthPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
+    root.classList.toggle('dark', theme === 'dark');
   }, [theme]);
 
   const clearSessionState = useCallback(() => {
@@ -37,10 +40,11 @@ export default function App() {
     setRealMemberId('');
     setActiveMemberId('');
     setErpState(null);
+    setShowWorkspace(false);
     try {
       localStorage.removeItem(TOKEN_STORAGE_KEY);
     } catch {
-      // ignore storage errors
+      // Storage may be disabled by the browser.
     }
   }, []);
 
@@ -51,10 +55,11 @@ export default function App() {
         setErpState(null);
         return;
       }
+      setLoading(true);
       setError(null);
       try {
         const meRes = await fetch('/api/v1/auth/me', {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: 'Bearer ' + token },
         });
         if (meRes.status === 401) {
           clearSessionState();
@@ -67,63 +72,100 @@ export default function App() {
         setErpState(meJson.state);
         setRealMemberId(meJson.memberId);
         setActiveMemberId((prev) => prev || meJson.memberId);
+        setShowWorkspace(true);
       } catch (err) {
         setError(
           err instanceof Error
             ? err.message
             : 'Impossible de contacter la passerelle MisainaHUB.'
         );
+      } finally {
+        setLoading(false);
       }
     },
     [authToken, clearSessionState]
   );
 
   useEffect(() => {
-    if (authToken) {
-      void fetchSessionAndState(authToken);
-    }
+    if (authToken) void fetchSessionAndState(authToken);
   }, [authToken, fetchSessionAndState]);
 
-  const handleApiMutate = useCallback(
-    async (url: string, method: 'POST' | 'PATCH', body: Record<string, unknown>) => {
-      if (!authToken) {
-        throw new Error('Session expirée. Veuillez vous reconnecter.');
+  const fetchHealth = useCallback(async () => {
+    try {
+      const response = await fetch('/api/v1/health');
+      if (!response.ok) throw new Error(`Erreur santé API (${response.status})`);
+      setHealthState((await response.json()) as HealthPayload);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'État de la passerelle indisponible.');
+    }
+  }, []);
+
+  const enterWorkspace = useCallback(
+    (initialModule?: string) => {
+      const sections: WorkspaceSection[] = [
+        'dashboard',
+        'hr',
+        'sales',
+        'inventory',
+        'projects',
+        'finance',
+        'bigdata',
+        'documents',
+        'entraide',
+        'permissions',
+        'architecture',
+      ];
+      if (initialModule && sections.includes(initialModule as WorkspaceSection)) {
+        setActiveSection(initialModule as WorkspaceSection);
       }
+      if (!authToken || !erpState) {
+        setAuthModalMode('login');
+        setAuthModalOpen(true);
+        return;
+      }
+      setShowWorkspace(true);
+      void fetchHealth();
+    },
+    [authToken, erpState, fetchHealth]
+  );
+
+  const handleApiMutate = useCallback(
+    async (
+      url: string,
+      method: 'POST' | 'PATCH' | 'DELETE',
+      body: Record<string, unknown>
+    ) => {
+      if (!authToken) throw new Error('Session expirée. Veuillez vous reconnecter.');
       setError(null);
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${authToken}`,
+        Authorization: 'Bearer ' + authToken,
       };
       if (activeMemberId && activeMemberId !== realMemberId) {
         headers['x-impersonate-member-id'] = activeMemberId;
       }
-      const res = await fetch(url, {
+      const response = await fetch(url, {
         method,
         headers,
-        body: JSON.stringify(body),
+        body: method === 'DELETE' ? undefined : JSON.stringify(body),
       });
-      if (res.status === 401) {
+      if (response.status === 401) {
         clearSessionState();
         throw new Error('Session expirée.');
       }
-      if (!res.ok) {
-        const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
-        const msg = errPayload.error || `Erreur API (${res.status})`;
-        setError(msg);
-        throw new Error(msg);
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string };
+        const message = payload.error || `Erreur API (${response.status})`;
+        setError(message);
+        throw new Error(message);
       }
-      const payload = (await res.json()) as
-        | ErpStatePayload
-        | { state?: ErpStatePayload };
+      const payload = (await response.json()) as ErpStatePayload | { state?: ErpStatePayload };
       const nextState =
-        payload && 'state' in payload && payload.state && payload.state.id
+        payload && 'state' in payload && payload.state?.id
           ? payload.state
           : (payload as ErpStatePayload);
-      if (nextState && nextState.id) {
-        setErpState(nextState);
-      } else {
-        await fetchSessionAndState(authToken);
-      }
+      if (nextState?.id) setErpState(nextState);
+      else await fetchSessionAndState(authToken);
     },
     [authToken, activeMemberId, realMemberId, clearSessionState, fetchSessionAndState]
   );
@@ -136,33 +178,37 @@ export default function App() {
     try {
       localStorage.setItem(TOKEN_STORAGE_KEY, payload.token);
     } catch {
-      // ignore storage errors
+      // The session remains active for this tab if storage is unavailable.
     }
     setAuthToken(payload.token);
     setRealMemberId(payload.memberId);
     setActiveMemberId(payload.memberId);
     setErpState(payload.state);
     setAuthError(null);
+    setAuthModalOpen(false);
+    setShowWorkspace(true);
+    void fetchHealth();
   };
 
   const handleLogin = async (payload: { email: string; password: string }) => {
     setAuthError(null);
-    const res = await fetch('/api/v1/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      setAuthError(err.error || 'Identifiants incorrects.');
-      return;
+    try {
+      const response = await fetch('/api/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) {
+        const result = (await response.json().catch(() => ({}))) as { error?: string };
+        setAuthError(result.error || 'Identifiants incorrects.');
+        return;
+      }
+      applyAuthenticatedSession(
+        (await response.json()) as { token: string; memberId: string; state: ErpStatePayload }
+      );
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Connexion impossible.');
     }
-    const data = (await res.json()) as {
-      token: string;
-      memberId: string;
-      state: ErpStatePayload;
-    };
-    applyAuthenticatedSession(data);
   };
 
   const handleCreateWorkspace = async (payload: {
@@ -170,53 +216,29 @@ export default function App() {
     ownerName: string;
     ownerEmail: string;
     ownerPassword: string;
-    structureType:
-      | 'PME'
-      | 'Grande entreprise'
-      | 'Startup'
-      | 'Établissement public'
-      | 'ONG'
-      | 'Association'
-      | 'Indépendant';
+    structureType: StructureType;
     city: string;
+    nif?: string;
     enabledModules: ErpModuleKey[];
   }) => {
     setAuthError(null);
-    const res = await fetch('/api/v1/organizations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      setAuthError(err.error || 'Création impossible.');
-      return;
+    try {
+      const response = await fetch('/api/v1/organizations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) {
+        const result = (await response.json().catch(() => ({}))) as { error?: string };
+        setAuthError(result.error || 'Création impossible.');
+        return;
+      }
+      applyAuthenticatedSession(
+        (await response.json()) as { token: string; memberId: string; state: ErpStatePayload }
+      );
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Création impossible.');
     }
-    const data = (await res.json()) as {
-      token: string;
-      memberId: string;
-      state: ErpStatePayload;
-    };
-    let finalState = data.state;
-    const empRes = await fetch('/api/v1/hr/employees', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${data.token}`,
-      },
-      body: JSON.stringify({
-        fullName: payload.ownerName.trim(),
-        department: 'Direction Générale',
-        jobTitle: 'Collaborateur / Responsable',
-        contractType: payload.structureType === 'Établissement public' ? 'Fonctionnaire' : 'CDI',
-        grossSalaryMga: 1500000,
-        dependents: 0,
-      }),
-    }).catch(() => null);
-    if (empRes && empRes.ok) {
-      finalState = (await empRes.json()) as ErpStatePayload;
-    }
-    applyAuthenticatedSession({ ...data, state: finalState });
   };
 
   const handleLogout = async () => {
@@ -225,37 +247,65 @@ export default function App() {
     if (token) {
       await fetch('/api/v1/auth/logout', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: 'Bearer ' + token },
       }).catch(() => undefined);
     }
   };
 
   const isAuthenticated = Boolean(authToken && erpState);
+  const openAuth = (mode: 'login' | 'register') => {
+    setAuthModalMode(mode);
+    setAuthError(null);
+    setAuthModalOpen(true);
+  };
 
   return (
     <>
       <MhubIntroOverlay
         visible={showIntro}
         onComplete={() => setShowIntro(false)}
-        subtitle="Mobile Employé · Sécurité · Terrain"
+        subtitle="ERP complet · Entreprises · ONG · Associations"
       />
-      <MobileAppView
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        onReplayIntro={() => setShowIntro(true)}
-        isAuthenticated={isAuthenticated}
-        authToken={authToken}
-        erpState={erpState}
-        realMemberId={realMemberId}
-        activeMemberId={activeMemberId}
-        onChangeMemberId={setActiveMemberId}
+      {isAuthenticated && showWorkspace ? (
+        <ErpWorkspace
+          theme={theme}
+          onToggleTheme={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))}
+          onExitErp={() => setShowWorkspace(false)}
+          onLogout={() => void handleLogout()}
+          activeSection={activeSection}
+          onChangeSection={setActiveSection}
+          erpState={erpState}
+          realMemberId={realMemberId}
+          activeMemberId={activeMemberId}
+          onChangeMemberId={setActiveMemberId}
+          healthState={healthState}
+          loading={loading}
+          error={error}
+          onRefresh={async () => {
+            await Promise.all([fetchSessionAndState(), fetchHealth()]);
+          }}
+          onDismissError={() => setError(null)}
+          onApiMutate={handleApiMutate}
+        />
+      ) : (
+        <LandingPage
+          theme={theme}
+          isAuthenticated={isAuthenticated}
+          onToggleTheme={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))}
+          onEnterErp={enterWorkspace}
+          onOpenOrgPortal={openAuth}
+          onReplayIntro={() => setShowIntro(true)}
+          onSelectPlan={() => openAuth('register')}
+        />
+      )}
+      <CompanyAuthModal
+        open={authModalOpen}
+        initialMode={authModalMode}
         authError={authError}
-        onClearAuthError={() => setAuthError(null)}
+        onClearError={() => setAuthError(null)}
+        onClose={() => setAuthModalOpen(false)}
         onLogin={handleLogin}
         onCreateWorkspace={handleCreateWorkspace}
-        onLogout={() => void handleLogout()}
-        onApiMutate={handleApiMutate}
-        apiError={error}
       />
     </>
   );

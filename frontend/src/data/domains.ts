@@ -5,7 +5,7 @@ export interface BusinessDomain {
   moduleCount: number;
   summary: string;
   modules: string[];
-  microservice: string;
+  moduleGroup: string;
 }
 
 export const BUSINESS_DOMAINS: BusinessDomain[] = [
@@ -16,7 +16,7 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     moduleCount: 18,
     summary: 'Dossiers employés, contrats, congés, pointage, notes de frais et calcul automatique CNaPS, OSTIE, FMFP et IRSA.',
     modules: ['Dossiers employés', 'Bulletins IRSA / CNaPS / OSTIE', 'Congés & Soldes', 'Pointage biométrique', 'Notes de frais', 'Formations & Évaluations'],
-    microservice: 'hr-payroll-service',
+    moduleGroup: 'RH & Paie',
   },
   {
     id: 'ventes-crm',
@@ -25,7 +25,7 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     moduleCount: 20,
     summary: 'Pipeline commercial, devis, bons de livraison, factures en Ariary avec TVA 20% et encaissements Mobile Money.',
     modules: ['Pipeline prospects', 'Devis & Bons de commande', 'Facturation Ariary (TVA)', 'MVola · Orange · Airtel Money', 'Relances automatiques', 'Support client'],
-    microservice: 'sales-crm-service',
+    moduleGroup: 'Ventes & CRM',
   },
   {
     id: 'achats-stocks',
@@ -34,7 +34,7 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     moduleCount: 15,
     summary: 'Demandes d’achat, devis fournisseurs, réceptions, rapprochement factures et suivi multi-entrepôts en temps réel.',
     modules: ['Catalogue SKU multi-dépôts', 'Alertes seuils critiques', 'Commandes fournisseurs', 'Bons de réception', 'Valorisation CUMP / FIFO', 'Inventaires tournants'],
-    microservice: 'inventory-service',
+    moduleGroup: 'Achats & Stocks',
   },
   {
     id: 'finance-compta',
@@ -43,7 +43,7 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     moduleCount: 11,
     summary: 'Plan Comptable Général 2005 Madagascar, journaux auxiliaires, trésorerie multi-banques, actifs et clôture d’exercice.',
     modules: ['Écritures auto ventes/achats', 'Trésorerie banques & caisses', 'Rapprochement Mobile Money', 'Immobilisations', 'Balance & Grand Livre', 'Déclarations TVA / IR'],
-    microservice: 'finance-projects-service',
+    moduleGroup: 'Finance',
   },
   {
     id: 'projets-kanban',
@@ -52,7 +52,7 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     moduleCount: 9,
     summary: 'Tableaux Kanban, backlog agile, suivi du temps passé, jalons clients et rentabilité par mission.',
     modules: ['Tableaux Kanban collaboratifs', 'Sprints & Backlog', 'Feuilles de temps', 'Jalons & Livrables', 'Charge des équipes', 'Rapports d’avancement'],
-    microservice: 'finance-projects-service',
+    moduleGroup: 'Projets & MEAL',
   },
   {
     id: 'juridique',
@@ -61,7 +61,7 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     moduleCount: 9,
     summary: 'Suivi des contrats commerciaux, échéances NIF/STAT, contentieux, propriété intellectuelle et gouvernance.',
     modules: ['Registre des contrats', 'Alertes de renouvellement', 'Dossiers contentieux', 'Conformité NIF / STAT / RCS', 'Procès-verbaux CA', 'Propriété intellectuelle'],
-    microservice: 'finance-projects-service',
+    moduleGroup: 'Finance & Juridique',
   },
   {
     id: 'pilotage-bi',
@@ -70,7 +70,7 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     moduleCount: 6,
     summary: 'Pipelines CDC temps réel, lakehouse analytique, prévisions de trésorerie 90 jours en Ariary et détection automatique d’anomalies.',
     modules: ['Pipelines CDC bigdata_svc', 'Prévisions cash-flow 90j', 'Simulations embauche IRSA', 'Analyse marges par produit', 'Export comptable PDF/CSV', 'Alertes anomalies'],
-    microservice: 'bigdata-analytics-service',
+    moduleGroup: 'Big Data & BI',
   },
   {
     id: 'logistique-parc',
@@ -79,7 +79,7 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     moduleCount: 5,
     summary: 'Gestion des matériels, prêts internes, suivi kilométrique, entretiens préventifs et dotations carburant.',
     modules: ['Parc automobile & motos', 'Carnets d’entretien', 'Suivi carburant & vignettes', 'Prêts matériel IT', 'Moyens généraux'],
-    microservice: 'inventory-service',
+    moduleGroup: 'Logistique',
   },
   {
     id: 'offres-messagerie',
@@ -88,7 +88,7 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     moduleCount: 6,
     summary: 'Fiches produits/services unifiées, catalogues tarifaires B2B/B2C et messagerie contextuelle liée aux dossiers.',
     modules: ['Grilles tarifaires MGA', 'Messagerie par facture/projet', 'Modèles e-mails & SMS', 'Notifications validations', 'Partage de devis en ligne', 'Portail client'],
-    microservice: 'sales-crm-service',
+    moduleGroup: 'Ventes & CRM',
   },
   {
     id: 'programme-jeunesse',
@@ -97,16 +97,16 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     moduleCount: 15,
     summary: 'Gestion des stagiaires, micro-tâches, portefeuilles de primes, retraits Mobile Money et réseau d’ambassadeurs.',
     modules: ['Vivier jeunes talents', 'Missions & Micro-tâches', 'Portefeuilles rémunération', 'Retraits MVola validés', 'Suivi ambassadeurs', 'Certificats de stage'],
-    microservice: 'hr-payroll-service',
+    moduleGroup: 'RH & Paie',
   },
   {
     id: 'gouvernance-donnees',
     number: '11',
     name: 'Gouvernance & Qualité données',
     moduleCount: 9,
-    summary: 'Politiques de conservation légale (10 ans), protection des données personnelles et contrôle qualité multi-services.',
-    modules: ['Politiques de rétention', 'Chiffrement données RH', 'Contrôle doublons NIF/SKU', 'Sauvegardes PostgreSQL WAL', 'Conformité CMIL', 'Export RGPD/local'],
-    microservice: 'auth-service',
+    summary: 'Contrôles des accès RH, cohérence des données métier et journalisation des actions dans l’espace.',
+    modules: ['Gestion des accès RH', 'Contrôle doublons NIF/SKU', 'Journalisation des actions', 'Stockage JSON local', 'Cloisonnement par organisation', 'Export local'],
+    moduleGroup: 'Gouvernance des données',
   },
   {
     id: 'admin-rbac',
@@ -114,8 +114,8 @@ export const BUSINESS_DOMAINS: BusinessDomain[] = [
     name: 'Administration, RBAC & Audit',
     moduleCount: 8,
     summary: 'Contrôle d’accès granulaire par rôle et action, sessions sécurisées et journal d’audit complet sur chaque écriture.',
-    modules: ['Matrice rôles & permissions', 'Journal d’audit immuable', 'Verrouillage multi-tentatives', 'Isolation multi-entreprises', 'Clés API microservices', 'Logs Docker & santé'],
-    microservice: 'auth-service',
+    modules: ['Matrice rôles & permissions', 'Journal d’audit horodaté', 'Sessions avec expiration', 'Cloisonnement multi-entreprises', 'Contrôles par ressource/action', 'État de santé API'],
+    moduleGroup: 'Administration & RBAC',
   },
 ];
 
@@ -127,7 +127,7 @@ export const TARGET_PROFILES = [
   },
   {
     title: 'PME Structurées',
-    description: 'Paie conforme CNaPS/OSTIE/IRSA, RH, achats et comptabilité PCG 2005 reliés sur une base PostgreSQL unique.',
+    description: 'Paie conforme CNaPS/OSTIE/IRSA, RH, achats et comptabilité PCG 2005 réunis dans un ERP modulaire.',
     scope: 'Paie · RH · Achats · Comptabilité',
   },
   {
@@ -142,7 +142,7 @@ export const TARGET_PROFILES = [
   },
   {
     title: 'Indépendants & Cabinets',
-    description: 'Clients, missions facturables, temps passé et encaissements Mobile Money depuis ordinateur ou smartphone.',
+    description: 'Clients, missions facturables, temps passé et encaissements Mobile Money depuis l’interface web.',
     scope: 'Clients · Temps · Facturation',
   },
 ];
@@ -150,7 +150,7 @@ export const TARGET_PROFILES = [
 export const COMPARISON_ROWS = [
   {
     without: 'Fichiers Excel envoyés par e-mail avec versions contradictoires',
-    withMhub: 'Base PostgreSQL 16 unique synchronisée en temps réel entre services',
+    withMhub: 'Modules ERP réunis dans un même espace de travail',
   },
   {
     without: 'Paie CNaPS, OSTIE et barème IRSA recalculés manuellement chaque mois',
@@ -227,8 +227,8 @@ export const FAQ_ITEMS = [
     a: 'MisainaHUB est un progiciel de gestion intégré (ERP) modulaire qui réunit paie, RH, facturation en Ariary, comptabilité PCG 2005, achats, stocks, CRM, Big Data, signature de documents et entraide. Les taux CNaPS (1%/13%), OSTIE (1%/5%), FMFP (1%), le barème progressif IRSA et les paiements Mobile Money sont intégrés nativement.',
   },
   {
-    q: 'Comment fonctionne l’architecture microservices avec PostgreSQL et Docker ?',
-    a: 'Le système sépare chaque domaine métier en microservice autonome (auth-service, hr-payroll-service, sales-crm-service, inventory-service, finance-projects-service, bigdata-analytics-service, docs-signature-service, entraide-service) relié à une base PostgreSQL 16 à schémas isolés, orchestré via docker-compose.yml derrière une passerelle API unique.',
+    q: 'Comment fonctionne l’architecture modulaire de MisainaHUB ?',
+    a: 'Les domaines métier sont exécutés dans un gateway monolithique modulaire. Le gateway conserve actuellement les données dans un fichier JSON local, persistant via le volume Docker en environnement Compose. PostgreSQL, Redis et les services séparés présents dans le dépôt ne sont pas utilisés par le gateway.',
   },
   {
     q: 'Quels moyens de paiement sont acceptés pour l’abonnement et les factures clients ?',

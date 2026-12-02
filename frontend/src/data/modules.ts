@@ -4,7 +4,7 @@ export interface SelectableErpModule {
   key: ErpModuleKey;
   label: string;
   description: string;
-  microservice: string;
+  moduleGroup: string;
 }
 
 export const SELECTABLE_ERP_MODULES: SelectableErpModule[] = [
@@ -12,49 +12,49 @@ export const SELECTABLE_ERP_MODULES: SelectableErpModule[] = [
     key: 'hr',
     label: 'RH & Paie Malgache',
     description: 'Employés, congés, bulletins CNaPS, OSTIE, FMFP et IRSA.',
-    microservice: 'hr-payroll-service',
+    moduleGroup: 'RH & Paie',
   },
   {
     key: 'sales',
     label: 'Ventes, CRM & Ariary',
     description: 'Pipeline prospects, devis, factures TVA 20% et Mobile Money.',
-    microservice: 'sales-crm-service',
+    moduleGroup: 'Ventes & CRM',
   },
   {
     key: 'inventory',
     label: 'Achats & Stocks',
     description: 'Fournisseurs, bons de commande et dépôts multi-entrepôts.',
-    microservice: 'inventory-service',
+    moduleGroup: 'Achats & Stocks',
   },
   {
     key: 'projects',
     label: 'Projets & Kanban',
     description: 'Cadre MEAL (indicateurs, baseline, cibles, redevabilité) et suivi Kanban d’activités.',
-    microservice: 'finance-projects-service',
+    moduleGroup: 'Projets & MEAL',
   },
   {
     key: 'finance',
     label: 'Finance & Juridique',
     description: 'Comptabilité PCG 2005, contrats, conformité et audit.',
-    microservice: 'finance-projects-service',
+    moduleGroup: 'Finance & Juridique',
   },
   {
     key: 'bigdata',
     label: 'Big Data & Prévisions BI',
     description: 'Pipelines CDC temps réel, prévisions 90j et détection d’anomalies.',
-    microservice: 'bigdata-analytics-service',
+    moduleGroup: 'Big Data & BI',
   },
   {
     key: 'documents',
     label: 'Documents, Signature & Tampon',
     description: 'Échange de dossiers (clients & secteur public), signature auto par prénom et cachet.',
-    microservice: 'docs-signature-service',
+    moduleGroup: 'Documents',
   },
   {
     key: 'entraide',
     label: 'Formations & Dons / Entraide',
     description: 'Formations et dons/dotations RSE, secteur public ou ONG liés aux projets, MEAL et Finance.',
-    microservice: 'entraide-service',
+    moduleGroup: 'Entraide & Formation',
   },
 ];
 

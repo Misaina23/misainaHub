@@ -178,8 +178,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </h1>
                   <p className="text-base sm:text-lg text-[#706052] dark:text-[#ada393] leading-relaxed max-w-xl">
                     MisainaHUB centralise vos équipes, bulletins de paie IRSA, facturation en Ariary,
-                    encaissements Mobile Money, stocks multi-entrepôts et projets Kanban sur une
-                    architecture microservices PostgreSQL &amp; Docker.
+                    encaissements Mobile Money, stocks multi-entrepôts et projets Kanban dans un
+                    espace ERP modulaire avec accès contrôlé par rôle.
                   </p>
                 </div>
 
@@ -385,25 +385,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   {previewTab === 'docker' && (
                     <div className="space-y-3 text-xs font-mono">
                       <div className="text-[#706052] dark:text-[#ada393] font-sans text-sm font-semibold">
-                        Topologie Conteneurs &amp; PostgreSQL 16
+                        Composants de l’environnement actuel
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         {[
-                          ['postgres:16-alpine', '5432'],
-                          ['api-gateway', '3000'],
-                          ['auth-service', '4001'],
-                          ['hr-payroll-service', '4002'],
-                          ['sales-crm-service', '4003'],
-                          ['inventory-service', '4004'],
-                          ['bigdata-analytics', '4006'],
-                          ['docs & entraide', '4007-4008'],
+                          ['frontend (Nginx)', ':80'],
+                          ['API Gateway', ':3000'],
+                          ['JSON store (volume)', '/app/.data'],
+                          ['PostgreSQL / Redis', 'préparés, non utilisés'],
                         ].map(([name, port]) => (
                           <div
                             key={name}
                             className="flex items-center justify-between rounded-md border border-[#e9e2d4] dark:border-white/10 bg-[#fffcf1] dark:bg-[#140e0a] px-2.5 py-2"
                           >
                             <span className="truncate">{name}</span>
-                            <span className="text-[#124c2a] dark:text-[#4da46b]">:{port}</span>
+                            <span className="text-[#124c2a] dark:text-[#4da46b]">{port}</span>
                           </div>
                         ))}
                       </div>
@@ -548,7 +544,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       </p>
                     </div>
                     <div className="pt-2 border-t border-[#e9e2d4] dark:border-white/10 font-mono text-[11px] text-[#124c2a] dark:text-[#4da46b]">
-                      Service : {domain.microservice}
+                      Domaine métier : {domain.moduleGroup}
                     </div>
                   </button>
                 );
@@ -559,7 +555,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-[#fcf7e8] dark:bg-[#18120e] p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
               <div className="space-y-2 max-w-2xl">
                 <div className="text-xs font-mono text-[#706052] dark:text-[#ada393]">
-                  Domaine {activeDomain.number} · {activeDomain.moduleCount} modules · {activeDomain.microservice}
+                  Domaine {activeDomain.number} · {activeDomain.moduleCount} modules · {activeDomain.moduleGroup}
                 </div>
                 <h3 className="font-display text-xl font-bold">{activeDomain.name}</h3>
                 <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-[#24180f] dark:text-[#f6f2e7]">
@@ -618,7 +614,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        {/* Architecture Microservices PostgreSQL + Docker */}
+        {/* Current runtime architecture */}
         <section id="architecture" className="py-16 border-b border-[#e9e2d4] dark:border-white/10 bg-[#fcf7e8]/60 dark:bg-[#18120e]/60">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 space-y-10">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
@@ -627,29 +623,30 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   Infrastructure modulaire
                 </p>
                 <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight [text-wrap:balance]">
-                  Architecture microservices robuste sous PostgreSQL 16 et Docker.
+                  Un ERP web modulaire, servi par un gateway unique.
                 </h2>
                 <p className="text-sm sm:text-base text-[#706052] dark:text-[#ada393] leading-relaxed">
-                  Contrairement aux progiciels monolithiques difficiles à faire évoluer, MisainaHUB
-                  sépare frontend, passerelle API, services métier et schémas PostgreSQL dans des
-                  conteneurs Docker isolés et prêts pour la production.
+                  Les modules métier sont exécutés dans un monolithe modulaire. Le gateway conserve
+                  les données dans un fichier JSON local ; Docker Compose les persiste dans un
+                  volume. PostgreSQL, Redis et les services séparés du dépôt ne sont pas utilisés
+                  par le gateway aujourd’hui.
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-sm">
                   <div className="flex items-start gap-3 rounded-lg border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-3.5">
                     <Database className="w-5 h-5 text-[#c2400c] dark:text-[#ef6c22] shrink-0 mt-0.5" />
                     <div>
-                      <div className="font-semibold">PostgreSQL 16 Multi-Schémas</div>
+                      <div className="font-semibold">Données persistées localement</div>
                       <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                        8 schémas métier isolés par microservice
+                        Fichier JSON et volume Docker dédié
                       </div>
                     </div>
                   </div>
                   <div className="flex items-start gap-3 rounded-lg border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-3.5">
                     <Container className="w-5 h-5 text-[#124c2a] dark:text-[#4da46b] shrink-0 mt-0.5" />
                     <div>
-                      <div className="font-semibold">Docker Compose Orchestré</div>
+                      <div className="font-semibold">Gateway modulaire</div>
                       <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                        Nginx frontend + Gateway + 8 microservices + Redis
+                        Une instance requise avec le stockage fichier actuel
                       </div>
                     </div>
                   </div>
@@ -667,7 +664,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <div>
                       <div className="font-semibold">Déploiement souverain</div>
                       <div className="text-xs text-[#706052] dark:text-[#ada393]">
-                        Cloud public ou serveur local sur site d’entreprise
+                        Compose local ; stockage partagé requis avant plusieurs instances
                       </div>
                     </div>
                   </div>

@@ -11,18 +11,26 @@ import {
   createFullPermissions,
   createOrganizationWorkspace,
   DEFAULT_ATTENDANCE_RULE,
+  type EmployeeRecord,
   ensureHrCollections,
   type ErpModuleKey,
   type ExpenseCategory,
   type FundingType,
   generateAutoSignatureSvg,
   hashPassword,
+  type HrContractRecord,
   type HrContractType,
+  type AuthSessionRecord,
+  isCountUnit,
   type InvoiceLineItem,
   type InvoiceRecord,
   isEmailAlreadyRegistered,
   type LegalContractKind,
   type LegalContractRecord,
+  type MealActivityReportRecord,
+  madagascarNowStamp,
+  madagascarTodayISO,
+  nextSequenceFromRefs,
   type OrganizationWorkspace,
   type OrgMemberRecord,
   type PermissionAction,
@@ -54,6 +62,7 @@ interface AuthenticatedContext {
   org: OrganizationWorkspace;
   realMember: OrgMemberRecord;
   effectiveMember: OrgMemberRecord;
+  session: AuthSessionRecord;
 }
 
 function resolveAuthenticatedContext(
@@ -67,7 +76,17 @@ function resolveAuthenticatedContext(
     return null;
   }
 
-  const { organization, member } = resolved;
+  const { organization, member, session } = resolved;
+  if (session.clientType === 'mobile' && !isMobileRouteAllowed(req)) {
+    res.status(403).json({ error: 'Cette session mobile est limitée aux modules RH et Documents.' });
+    return null;
+  }
+  if (session.clientType === 'mobile' && !resolveMemberEmployee(organization, member)) {
+    res.status(403).json({
+      error: 'Aucun dossier employé lié à ce compte. Contactez votre administrateur RH.',
+    });
+    return null;
+  }
   const realRole = organization.roles.find((r) => r.id === member.roleId);
   let effectiveMember = member;
 
@@ -80,7 +99,45 @@ function resolveAuthenticatedContext(
     }
   }
 
-  return { org: organization, realMember: member, effectiveMember };
+  return { org: organization, realMember: member, effectiveMember, session };
+}
+
+function isMobileRouteAllowed(req: express.Request): boolean {
+  if (req.method === 'POST' && req.path === '/auth/logout') return true;
+  if (req.method === 'GET' && req.path === '/mobile/me') return true;
+  if (req.method === 'POST' && ['/hr/leaves', '/documents/peer-share', '/documents/admin-request'].includes(req.path)) {
+    return true;
+  }
+  if (req.method === 'PATCH' && /^\/hr\/leaves\/[^/]+$/.test(req.path)) return true;
+  if (req.method === 'PATCH' && /^\/documents\/[^/]+\/peer-ack$/.test(req.path)) return true;
+  return req.method === 'POST' && /^\/documents\/[^/]+\/employee-sign$/.test(req.path);
+}
+
+function normalizeName(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Resolve the Employee record linked to an OrgMember (login account), if any.
+// Matching is by explicit link first, then by accent/space-insensitive full name.
+function resolveMemberEmployee(
+  org: OrganizationWorkspace,
+  member: OrgMemberRecord
+): EmployeeRecord | undefined {
+  const byMemberLink = member.employeeId
+    ? org.employees.find((e) => e.id === member.employeeId)
+    : undefined;
+  if (byMemberLink) return byMemberLink;
+  const byEmployeeLink = org.employees.find((e) => e.memberId === member.id);
+  if (byEmployeeLink) return byEmployeeLink;
+  const target = normalizeName(member.fullName);
+  if (!target) return undefined;
+  const nameMatches = org.employees.filter((e) => normalizeName(e.fullName) === target);
+  return nameMatches.length === 1 ? nameMatches[0] : undefined;
 }
 
 function checkAccess(
@@ -118,7 +175,7 @@ function checkAccess(
   return { allowed: true, statusCode: 200, actorName, actorRole };
 }
 
-function serializeOrgState(org: OrganizationWorkspace) {
+function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord) {
   const payrollByEmployee = org.employees.map((emp) => ({
     employeeId: emp.id,
     matricule: emp.matricule,
@@ -132,7 +189,7 @@ function serializeOrgState(org: OrganizationWorkspace) {
 
   const safeMembers = org.members.map(({ passwordHash: _pw, ...safeMember }) => safeMember);
 
-  return {
+  const state = {
     ...org,
     attendanceRule: org.attendanceRule || DEFAULT_ATTENDANCE_RULE,
     attendanceEvents: org.attendanceEvents || [],
@@ -154,25 +211,252 @@ function serializeOrgState(org: OrganizationWorkspace) {
     members: safeMembers,
     payrollByEmployee,
   };
+  if (!viewer || viewer.roleId === 'role-owner') return state;
+
+  const role = org.roles.find((item) => item.id === viewer.roleId);
+  const canRead = (resource: PermissionResource) =>
+    Boolean(role?.permissions?.[resource]?.read);
+  const employee = resolveMemberEmployee(org, viewer);
+  const ownEmployeeId = employee?.id;
+  const selfDocuments = state.documents.filter(
+    (document) =>
+      document.employeeId === ownEmployeeId ||
+      document.senderMemberId === viewer.id ||
+      document.recipientMemberId === viewer.id ||
+      (document.counterparty || '').toLowerCase().includes(viewer.fullName.toLowerCase())
+  );
+  const personalHrOnly = viewer.roleId === 'role-employee';
+  const canReadHr = canRead('rh_paie') && org.enabledModules.includes('hr');
+  const canReadAllHr = canReadHr && !personalHrOnly;
+  const canReadLeave = canRead('conges') && org.enabledModules.includes('hr');
+  const canReadAllLeaves = canReadLeave && !personalHrOnly;
+  const canReadDocuments =
+    canRead('documents_sign') && org.enabledModules.includes('documents');
+  const canReadSales =
+    canRead('ventes_factures') && org.enabledModules.includes('sales');
+  const canReadCrm = canRead('crm') && org.enabledModules.includes('sales');
+  const canReadInventory =
+    canRead('achats_stocks') && org.enabledModules.includes('inventory');
+  const canReadProjects =
+    canRead('projets_kanban') && org.enabledModules.includes('projects');
+  const canReadFinance =
+    canRead('finance_juridique') && org.enabledModules.includes('finance');
+  const canReadBigData =
+    canRead('bigdata_bi') && org.enabledModules.includes('bigdata');
+  const canReadEntraide =
+    canRead('entraide_social') && org.enabledModules.includes('entraide');
+  const canReadMembers = canRead('permissions_admin');
+
+  return {
+    ...state,
+    members: canReadMembers
+      ? state.members
+      : state.members
+          .filter((member) => member.id === viewer.id || member.status === 'active')
+          .map((member) => ({ ...member, email: '' })),
+    roles: canReadMembers ? state.roles : role ? [role] : [],
+    employees: canReadAllHr ? state.employees : canReadHr && employee ? [employee] : [],
+    leaves: canReadAllLeaves
+      ? state.leaves
+      : canReadLeave
+        ? state.leaves.filter((leave) => leave.employeeId === ownEmployeeId)
+        : [],
+    attendanceEvents: canReadAllHr
+      ? state.attendanceEvents
+      : canReadHr
+        ? state.attendanceEvents.filter((event) => event.employeeId === ownEmployeeId)
+        : [],
+    attendanceRecords: canReadAllHr
+      ? state.attendanceRecords
+      : canReadHr
+        ? state.attendanceRecords.filter((record) => record.employeeId === ownEmployeeId)
+        : [],
+    hrContracts: canReadAllHr
+      ? state.hrContracts
+      : canReadHr
+        ? state.hrContracts.filter((contract) => contract.employeeId === ownEmployeeId)
+        : [],
+    serviceAssets: canReadAllHr
+      ? state.serviceAssets
+      : canReadHr
+        ? state.serviceAssets.filter((asset) => asset.assignedEmployeeId === ownEmployeeId)
+        : [],
+    payrollByEmployee: canReadAllHr
+      ? state.payrollByEmployee
+      : canReadHr
+        ? state.payrollByEmployee.filter((payroll) => payroll.employeeId === ownEmployeeId)
+        : [],
+    documents: canReadDocuments
+      ? personalHrOnly || viewer.roleId === 'role-client'
+        ? selfDocuments
+        : state.documents
+      : [],
+    invoices:
+      canReadSales && viewer.roleId === 'role-client'
+        ? state.invoices.filter((invoice) =>
+            invoice.clientName.toLowerCase().includes(viewer.fullName.toLowerCase())
+          )
+        : canReadSales
+          ? state.invoices
+          : [],
+    quotes: canReadSales ? state.quotes : [],
+    leads: canReadCrm ? state.leads : [],
+    inventory: canReadInventory ? state.inventory : [],
+    stockMovements: canReadInventory ? state.stockMovements : [],
+    tasks: canReadProjects ? state.tasks : [],
+    mealProjects: canReadProjects ? state.mealProjects : [],
+    mealActivities: canReadProjects ? state.mealActivities : [],
+    mealActivityReports: canReadProjects ? state.mealActivityReports : [],
+    mealIndicators: canReadProjects ? state.mealIndicators : [],
+    mealLogs: canReadProjects ? state.mealLogs : [],
+    fundingSources: canReadFinance ? state.fundingSources : [],
+    financeExpenses: canReadFinance ? state.financeExpenses : [],
+    contracts: canReadFinance ? state.contracts : [],
+    bigData: canReadBigData ? state.bigData : {},
+    bigDataDatasets: canReadBigData ? state.bigDataDatasets : [],
+    trainings: canReadEntraide ? state.trainings : [],
+    distributions: canReadEntraide ? state.distributions : [],
+    auditLogs: canReadMembers ? state.auditLogs : [],
+    notifications: state.notifications.filter(
+      (notification) =>
+        !notification.recipientMemberId || notification.recipientMemberId === viewer.id
+    ),
+  };
 }
 
-// 1. Health & Microservices Mesh Status (public, zero tenant data)
+function serializeMobileState(org: OrganizationWorkspace, member: OrgMemberRecord) {
+  const state = serializeOrgState(org);
+  const employee = resolveMemberEmployee(org, member);
+  const role = org.roles.find((item) => item.id === member.roleId);
+  const canReviewLeaves = Boolean(role?.permissions.conges.approve);
+  const ownEmployeeId = employee?.id;
+
+  return {
+    ...state,
+    roles: role ? [role] : [],
+    members: state.members
+      .filter((item) => item.id === member.id || item.status === 'active')
+      .map((item) => ({ ...item, email: '' })),
+    employees: canReviewLeaves ? state.employees : employee ? [employee] : [],
+    leaves: canReviewLeaves
+      ? state.leaves
+      : state.leaves.filter((leave) => leave.employeeId === ownEmployeeId),
+    attendanceEvents: canReviewLeaves
+      ? state.attendanceEvents
+      : state.attendanceEvents.filter((event) => event.employeeId === ownEmployeeId),
+    attendanceRecords: canReviewLeaves
+      ? state.attendanceRecords
+      : state.attendanceRecords.filter((record) => record.employeeId === ownEmployeeId),
+    hrContracts: canReviewLeaves
+      ? state.hrContracts
+      : state.hrContracts.filter((contract) => contract.employeeId === ownEmployeeId),
+    serviceAssets: canReviewLeaves
+      ? state.serviceAssets
+      : state.serviceAssets.filter((asset) => asset.assignedEmployeeId === ownEmployeeId),
+    documents: state.documents.filter(
+      (document) =>
+        document.employeeId === ownEmployeeId ||
+        document.senderMemberId === member.id ||
+        document.recipientMemberId === member.id
+    ),
+    meetings: [],
+    notifications: [],
+    payrollByEmployee: canReviewLeaves
+      ? state.payrollByEmployee
+      : state.payrollByEmployee.filter((payroll) => payroll.employeeId === ownEmployeeId),
+    invoices: [],
+    quotes: [],
+    leads: [],
+    inventory: [],
+    stockMovements: [],
+    tasks: [],
+    mealProjects: [],
+    mealActivities: [],
+    mealActivityReports: [],
+    mealIndicators: [],
+    mealLogs: [],
+    fundingSources: [],
+    financeExpenses: [],
+    contracts: [],
+    trainings: [],
+    distributions: [],
+    auditLogs: [],
+    bigDataDatasets: [],
+    bigData: {},
+  };
+}
+
+function serializeStateForContext(ctx: AuthenticatedContext, org: OrganizationWorkspace) {
+  return ctx.session.clientType === 'mobile'
+    ? serializeMobileState(org, ctx.effectiveMember)
+    : serializeOrgState(org, ctx.effectiveMember);
+}
+
+function isSerializedOrgState(value: unknown): value is ReturnType<typeof serializeOrgState> {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as { id?: unknown; members?: unknown; employees?: unknown };
+  return (
+    typeof candidate.id === 'string' &&
+    Array.isArray(candidate.members) &&
+    Array.isArray(candidate.employees)
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+apiGatewayRouter.use((req, res, next) => {
+  const sendJson = res.json.bind(res);
+  res.json = ((body?: unknown) => {
+    const resolved = resolveSessionToken(extractBearerToken(req));
+    if (!resolved) return sendJson(body);
+    const stateBody = isSerializedOrgState(body)
+      ? body
+      : isRecord(body) && isSerializedOrgState(body.state)
+        ? body.state
+        : undefined;
+    if (!stateBody) return sendJson(body);
+
+    const { organization, member, session } = resolved;
+    const realRole = organization.roles.find((role) => role.id === member.roleId);
+    const impersonateId = req.header('x-impersonate-member-id');
+    const impersonatedMember =
+      impersonateId && realRole?.permissions?.permissions_admin?.update
+        ? organization.members.find((candidate) => candidate.id === impersonateId)
+        : undefined;
+    const viewer = impersonatedMember || member;
+    const safeState =
+      session.clientType === 'mobile'
+        ? serializeMobileState(organization, viewer)
+        : serializeOrgState(organization, viewer);
+    if (isSerializedOrgState(body)) return sendJson(safeState);
+    if (isRecord(body)) return sendJson({ ...body, state: safeState });
+    return sendJson(body);
+  }) as express.Response['json'];
+  next();
+});
+
+// 1. Health & Runtime Status (public, zero tenant data)
+// MisainaHUB runs as a single modular monolith (the API Gateway hosts every domain
+// module in-process). We report that reality instead of a fictional 8-service mesh.
 apiGatewayRouter.get('/health', (_req, res) => {
   res.json({
     gateway: 'misainahub-api-gateway',
     platform: 'MisainaHUB',
+    mode: 'modular-monolith',
     status: 'operational',
     uptimeSeconds: Math.round(process.uptime()),
-    databaseEngine: 'PostgreSQL 16 Multi-Tenant (Docker Ready / Local Runtime Store)',
+    databaseEngine: 'Fichier JSON local (volume Docker dédié) ; schémas PostgreSQL non utilisés par le gateway',
     services: [
-      { id: 'auth-service', port: 4001, schema: 'auth_svc', status: 'healthy', responsibilities: 'Multi-Tenant Orgs, Sessions, RBAC & Audit Trail' },
-      { id: 'hr-payroll-service', port: 4002, schema: 'hr_svc', status: 'healthy', responsibilities: 'RH, Congés, Paie CNaPS/OSTIE/IRSA' },
-      { id: 'sales-crm-service', port: 4003, schema: 'sales_svc', status: 'healthy', responsibilities: 'CRM, Devis, Factures Ariary & Mobile Money' },
-      { id: 'inventory-service', port: 4004, schema: 'inventory_svc', status: 'healthy', responsibilities: 'Achats, Fournisseurs, Stocks Multi-Entrepôts' },
-      { id: 'finance-projects-service', port: 4005, schema: 'finance_svc', status: 'healthy', responsibilities: 'Comptabilité PCG 2005, Kanban, Juridique' },
-      { id: 'bigdata-analytics-service', port: 4006, schema: 'bigdata_svc', status: 'healthy', responsibilities: 'Pipelines CDC, Lakehouse, Prévisions & Anomalies' },
-      { id: 'docs-signature-service', port: 4007, schema: 'docs_svc', status: 'healthy', responsibilities: 'Échange Documents, Signature Auto Prénom & Tampon' },
-      { id: 'entraide-service', port: 4008, schema: 'entraide_svc', status: 'healthy', responsibilities: 'Formations (liées Finance) & Distributions Entraide' },
+      {
+        id: 'misainahub-gateway',
+        port: Number(process.env.PORT) || 3000,
+        schema: 'public',
+        status: 'healthy',
+        responsibilities:
+          'Monolithe modulaire : Auth/RBAC, RH & Paie, Ventes/CRM, Stocks, Projets/MEAL, Finance/Juridique, Big Data BI, Documents & Signature, Entraide.',
+      },
     ],
   });
 });
@@ -190,7 +474,29 @@ apiGatewayRouter.post('/auth/login', (req, res) => {
   res.json({
     token: auth.token,
     memberId: auth.member.id,
-    state: serializeOrgState(auth.organization),
+    state: serializeOrgState(auth.organization, auth.member),
+  });
+});
+
+apiGatewayRouter.post('/mobile/auth/login', (req, res) => {
+  const { email, password } = req.body ?? {};
+  if (!email || !password) {
+    return res.status(400).json({ error: 'E-mail et mot de passe requis.' });
+  }
+  const auth = authenticateMemberByEmail(String(email), String(password), 'mobile');
+  if (!auth) {
+    return res.status(401).json({ error: 'Identifiants incorrects ou compte suspendu.' });
+  }
+  if (!resolveMemberEmployee(auth.organization, auth.member)) {
+    revokeSessionToken(auth.token);
+    return res.status(403).json({
+      error: 'L’application mobile est réservée aux comptes liés à un dossier employé.',
+    });
+  }
+  res.json({
+    token: auth.token,
+    memberId: auth.member.id,
+    state: serializeMobileState(auth.organization, auth.member),
   });
 });
 
@@ -250,6 +556,23 @@ apiGatewayRouter.get('/erp/state', (req, res) => {
   res.json(serializeOrgState(ctx.org));
 });
 
+apiGatewayRouter.get('/mobile/me', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  if (ctx.session.clientType !== 'mobile') {
+    return res.status(403).json({ error: 'Une session mobile est requise.' });
+  }
+  if (!resolveMemberEmployee(ctx.org, ctx.realMember)) {
+    return res.status(403).json({
+      error: 'Aucun dossier employé lié à ce compte. Contactez votre administrateur RH.',
+    });
+  }
+  res.json({
+    memberId: ctx.realMember.id,
+    state: serializeMobileState(ctx.org, ctx.realMember),
+  });
+});
+
 // 4. Organization Active Modules Management
 apiGatewayRouter.patch('/organization/modules', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
@@ -305,6 +628,8 @@ apiGatewayRouter.post('/bigdata/ai-ingest', async (req, res) => {
       rows: parsed.rows,
       uploadedBy: access.actorName,
       orgName: ctx.org.name,
+      columnsTruncated: parsed.columnsTruncated,
+      maxColumnCount: parsed.maxColumnCount,
     });
 
     const nextOrg = updateOrganization(ctx.org.id, (org) => {
@@ -367,7 +692,7 @@ apiGatewayRouter.post('/bigdata/datasets/:id/ask', async (req, res) => {
           question,
           answer,
           askedBy: access.actorName,
-          askedAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
+          askedAt: madagascarNowStamp(),
         });
         targetDs.qaHistory = targetDs.qaHistory.slice(0, 20);
       }
@@ -394,7 +719,7 @@ apiGatewayRouter.post('/bigdata/datasets/:id/ask', async (req, res) => {
 apiGatewayRouter.post('/bigdata/datasets/:id/remove', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
-  const access = checkAccess(ctx, 'bigdata_bi', 'create', 'bigdata');
+  const access = checkAccess(ctx, 'bigdata_bi', 'delete', 'bigdata');
   if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
 
   const { id } = req.params;
@@ -521,16 +846,27 @@ apiGatewayRouter.post('/rbac/members', (req, res) => {
   }
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const cleanMemberName = String(fullName).trim();
+    const newMemberId = `mem-${Date.now()}`;
+    // Reuse an existing HR employee record when the full name matches so the
+    // login account and the HR file stay connected.
+    const linkedEmp = org.employees.find(
+      (e) => normalizeName(e.fullName) === normalizeName(cleanMemberName)
+    );
     org.members.push({
-      id: `mem-${Date.now()}`,
-      fullName: String(fullName).trim(),
+      id: newMemberId,
+      fullName: cleanMemberName,
       email: String(email).trim().toLowerCase(),
       passwordHash: hashPassword(String(password)),
       roleId: String(roleId),
       department: String(department || 'Opérations').trim(),
       status: 'active',
-      joinedAt: new Date().toISOString().slice(0, 10),
+      joinedAt: madagascarTodayISO(),
+      employeeId: linkedEmp?.id,
     });
+    if (linkedEmp && !linkedEmp.memberId) {
+      linkedEmp.memberId = newMemberId;
+    }
     const roleName = org.roles.find((r) => r.id === roleId)?.name || roleId;
     appendAuditLog(org, {
       actorName: access.actorName,
@@ -553,9 +889,15 @@ apiGatewayRouter.patch('/rbac/members/:id', (req, res) => {
   const { id } = req.params;
   const { roleId, status } = req.body ?? {};
 
+  let ownerLocked = false;
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     const member = org.members.find((m) => m.id === id);
     if (!member) return;
+    // The owner (role-owner) account can never be demoted or suspended.
+    if (member.roleId === 'role-owner' && (roleId || status === 'suspended' || status === 'invited')) {
+      ownerLocked = true;
+      return;
+    }
     if (roleId) member.roleId = String(roleId);
     if (status === 'active' || status === 'suspended' || status === 'invited') {
       member.status = status;
@@ -570,6 +912,9 @@ apiGatewayRouter.patch('/rbac/members/:id', (req, res) => {
     });
   });
 
+  if (ownerLocked) {
+    return res.status(403).json({ error: 'Le compte propriétaire ne peut être ni rétrogradé ni suspendu.' });
+  }
   res.json(serializeOrgState(nextOrg));
 });
 
@@ -610,11 +955,17 @@ apiGatewayRouter.post('/hr/employees', (req, res) => {
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
-    const num = org.employees.length + 1;
+    const num = nextSequenceFromRefs(org.employees.map((e) => e.matricule));
     const matricule = `MH-${String(num).padStart(3, '0')}`;
     const empId = `emp-${Date.now()}`;
-    const hireDate = String(startDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const hireDate = String(startDate || madagascarTodayISO()).slice(0, 10);
     const cleanName = String(fullName).trim();
+
+    // Link to an existing login account (OrgMember) when the full name matches,
+    // so HR records and authentication accounts stay connected.
+    const linkedMember = org.members.find(
+      (m) => normalizeName(m.fullName) === normalizeName(cleanName)
+    );
 
     org.employees.unshift({
       id: empId,
@@ -629,9 +980,15 @@ apiGatewayRouter.post('/hr/employees', (req, res) => {
       ostieNumber: `OSTIE-${Math.floor(10000 + Math.random() * 89999)}`,
       hireDate,
       status: 'active',
+      memberId: linkedMember?.id,
     });
+    if (linkedMember && !linkedMember.employeeId) {
+      linkedMember.employeeId = empId;
+    }
 
-    const ctrSeq = String((org.hrContracts?.length || 0) + 1).padStart(3, '0');
+    const ctrSeq = String(
+      nextSequenceFromRefs((org.hrContracts || []).map((c) => c.reference))
+    ).padStart(3, '0');
     const trialDays = Math.max(0, Number(trialPeriodDays ?? (resolvedContract === 'Stagiaire' ? 0 : 90)));
     org.hrContracts!.unshift({
       id: `ctr-${Date.now()}`,
@@ -646,7 +1003,7 @@ apiGatewayRouter.post('/hr/employees', (req, res) => {
       trialPeriodDays: trialDays,
       status: trialDays > 0 && resolvedContract !== 'Fonctionnaire' ? 'Période d’essai' : 'Actif',
       renewalCount: 0,
-      updatedAt: new Date().toISOString().slice(0, 10),
+      updatedAt: madagascarTodayISO(),
     });
 
     appendAuditLog(org, {
@@ -669,30 +1026,51 @@ apiGatewayRouter.post('/hr/leaves', (req, res) => {
     return res.status(403).json({ error: `Module "hr" non activé pour l’espace ${ctx.org.name}.` });
   }
   const role = ctx.org.roles.find((r) => r.id === ctx.effectiveMember.roleId) || ctx.org.roles[0];
-  const canSubmit =
-    Boolean(role?.permissions?.conges?.create) ||
-    Boolean(role?.permissions?.rh_paie?.read) ||
-    ctx.effectiveMember.status === 'active';
-  if (!canSubmit) {
-    return res.status(403).json({ error: 'Accès refusé pour soumettre une demande de congé.' });
-  }
+  const access = checkAccess(ctx, 'conges', 'create', 'hr');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
 
-  const { employeeId, leaveType, startDate, endDate, daysCount, reason, interimName } = req.body ?? {};
+  const { employeeId, leaveType, startDate, endDate, reason, interimName } = req.body ?? {};
   if (!leaveType || !startDate || !endDate) {
     return res.status(400).json({ error: 'Nature du congé, date de départ et date de reprise requises.' });
   }
 
   const cleanStart = String(startDate).slice(0, 10);
   const cleanEnd = String(endDate).slice(0, 10);
-  const parsedDays = Math.max(1, Math.round(Number(daysCount || 1)));
+  const parsedStart = new Date(`${cleanStart}T00:00:00.000Z`);
+  const parsedEnd = new Date(`${cleanEnd}T00:00:00.000Z`);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(cleanStart) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(cleanEnd) ||
+    !Number.isFinite(parsedStart.getTime()) ||
+    parsedStart.toISOString().slice(0, 10) !== cleanStart ||
+    !Number.isFinite(parsedEnd.getTime()) ||
+    parsedEnd.toISOString().slice(0, 10) !== cleanEnd ||
+    cleanEnd < cleanStart
+  ) {
+    return res.status(400).json({ error: 'Les dates de congé sont invalides ou dans le mauvais ordre.' });
+  }
+  const startMs = new Date(`${cleanStart}T00:00:00Z`).getTime();
+  const endMs = new Date(`${cleanEnd}T00:00:00Z`).getTime();
+  const computedDays = Math.max(1, Math.round((endMs - startMs) / 86_400_000) + 1);
+  const canManageHr =
+    Boolean(role?.permissions?.conges?.approve) || Boolean(role?.permissions?.rh_paie?.update);
+  const ownEmployee = resolveMemberEmployee(ctx.org, ctx.effectiveMember);
+  if (!canManageHr && !ownEmployee) {
+    return res.status(403).json({
+      error: 'Votre compte doit être lié à un dossier employé pour demander un congé.',
+    });
+  }
+  if (!canManageHr && employeeId && String(employeeId) !== ownEmployee?.id) {
+    return res.status(403).json({ error: 'Vous ne pouvez soumettre un congé que pour votre propre dossier.' });
+  }
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
-    const matchedEmp =
-      (employeeId ? org.employees.find((e) => e.id === employeeId) : undefined) ||
-      org.employees.find(
-        (e) => e.fullName.toLowerCase() === ctx.effectiveMember.fullName.toLowerCase()
-      );
+    const matchedEmp = canManageHr
+      ? employeeId
+        ? org.employees.find((e) => e.id === employeeId)
+        : undefined
+      : org.employees.find((e) => e.id === ownEmployee?.id);
 
     const empName = matchedEmp?.fullName || ctx.effectiveMember.fullName;
     const empDept = matchedEmp?.department || ctx.effectiveMember.department || 'Équipe';
@@ -706,16 +1084,16 @@ apiGatewayRouter.post('/hr/leaves', (req, res) => {
       leaveType: String(leaveType).trim(),
       startDate: cleanStart,
       endDate: cleanEnd,
-      daysCount: parsedDays,
+      daysCount: computedDays,
       reason: String(reason || 'Demande soumise depuis MisainaHUB Mobile / RH').trim(),
       interimName: interimName ? String(interimName).trim() : undefined,
       status: 'pending',
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: madagascarTodayISO(),
     });
 
     appendNotification(org, {
       title: `Nouvelle demande de congé — ${empName}`,
-      body: `${String(leaveType).trim()} (${parsedDays}j : du ${cleanStart} au ${cleanEnd}). En attente de validation RH.`,
+      body: `${String(leaveType).trim()} (${computedDays}j : du ${cleanStart} au ${cleanEnd}). En attente de validation RH.`,
       category: 'conge',
       actionTarget: 'hr',
       resourceRef: leaveId,
@@ -726,13 +1104,14 @@ apiGatewayRouter.post('/hr/leaves', (req, res) => {
       actorRole: role?.name || 'Collaborateur',
       serviceName: 'hr-payroll-service',
       action: 'Demande de congé soumise',
-      resourceRef: `${empName} · ${String(leaveType).trim()} (${parsedDays}j)`,
+      resourceRef: `${empName} · ${String(leaveType).trim()} (${computedDays}j)`,
     });
   });
 
-  res.status(201).json(serializeOrgState(nextOrg));
+  res.status(201).json(serializeStateForContext(ctx, nextOrg));
 });
 
+// 9. HR Service — Approve / Reject Leave Request
 apiGatewayRouter.patch('/hr/leaves/:id', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
@@ -776,7 +1155,7 @@ apiGatewayRouter.patch('/hr/leaves/:id', (req, res) => {
   });
 
   if (!found) return res.status(404).json({ error: 'Demande introuvable.' });
-  res.json(serializeOrgState(nextOrg));
+  res.json(serializeStateForContext(ctx, nextOrg));
 });
 
 // 9b. HR Service — Attendance (Pointage inspired by Misaina23/pointage, employee-level)
@@ -790,7 +1169,7 @@ apiGatewayRouter.patch('/hr/attendance/rule', (req, res) => {
   const startStr = /^\d{2}:\d{2}$/.test(String(scheduleStart || '')) ? String(scheduleStart) : '08:00';
   const endStr = /^\d{2}:\d{2}$/.test(String(scheduleEnd || '')) ? String(scheduleEnd) : '17:00';
   const tolerance = Math.min(120, Math.max(0, Number(toleranceMinutes ?? 15)));
-  const targetDate = String(date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const targetDate = String(date || madagascarTodayISO()).slice(0, 10);
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
@@ -820,12 +1199,33 @@ apiGatewayRouter.post('/hr/attendance/scan', (req, res) => {
     role?.id === 'role-security' ||
     /sécurité|securite|accueil|vigile/i.test(role?.name || '');
   const access = checkAccess(ctx, 'rh_paie', 'create', 'hr');
-  if (!access.allowed && !(isSecurityRole && ctx.org.enabledModules.includes('hr'))) {
+  const { employeeId, badgeOrMatricule, qrPayload, eventType, date, time, source } = req.body ?? {};
+  const targetDate = String(date || madagascarTodayISO()).slice(0, 10);
+
+  const ownEmployee = resolveMemberEmployee(ctx.org, ctx.effectiveMember);
+  const rawQr = String(qrPayload || badgeOrMatricule || '').trim();
+  const qrParts = rawQr.startsWith('MHQR:') ? rawQr.split(':') : [];
+  const qrIdentifier = qrParts.length >= 4 ? qrParts[2] : '';
+  const qrIsValidForSelf =
+    Boolean(ownEmployee) &&
+    (qrParts[1] === ctx.org.slug || qrParts[1] === ctx.org.id) &&
+    qrParts[3] === computeDailyQrSignature(ctx.org.id, qrIdentifier, targetDate) &&
+    [ownEmployee!.id, ownEmployee!.matricule, ownEmployee!.fullName].some(
+      (value) => normalizeName(value) === normalizeName(qrIdentifier)
+    );
+  const needle = String(badgeOrMatricule || '').trim().toLowerCase();
+  const targetsSelf =
+    Boolean(ownEmployee) &&
+    (qrIsValidForSelf ||
+      (employeeId && String(employeeId) === ownEmployee!.id) ||
+      (needle.length > 0 &&
+        (ownEmployee!.matricule.toLowerCase() === needle ||
+          ownEmployee!.id.toLowerCase() === needle ||
+          normalizeName(ownEmployee!.fullName) === normalizeName(String(badgeOrMatricule || '')))));
+
+  if (!access.allowed && !(ctx.org.enabledModules.includes('hr') && (isSecurityRole || targetsSelf))) {
     return res.status(access.statusCode).json({ error: access.error });
   }
-
-  const { employeeId, badgeOrMatricule, qrPayload, eventType, date, time, source } = req.body ?? {};
-  const targetDate = String(date || new Date().toISOString().slice(0, 10)).slice(0, 10);
   const nowTime = new Date().toTimeString().slice(0, 5);
   const targetTime = /^\d{2}:\d{2}$/.test(String(time || '')) ? String(time) : nowTime;
 
@@ -936,7 +1336,7 @@ apiGatewayRouter.post('/hr/attendance/recompute', (req, res) => {
   const access = checkAccess(ctx, 'rh_paie', 'update', 'hr');
   if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
 
-  const targetDate = String(req.body?.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const targetDate = String(req.body?.date || madagascarTodayISO()).slice(0, 10);
   let processed = 0;
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
@@ -994,12 +1394,22 @@ apiGatewayRouter.post('/hr/contracts', (req, res) => {
       'Consultant',
     ];
     const resolvedType: HrContractType = validTypes.includes(contractType) ? contractType : 'CDI';
+    const resolvedStatus: HrContractRecord['status'] =
+      status === 'Période d’essai' || status === 'En passation' || status === 'Rupture / Clôturé'
+        ? status
+        : 'Actif';
     emp.contractType = resolvedType;
-    emp.status = 'active';
+    // Only activate the employee when the new contract is actually running; a
+    // contract recorded as closed must not force the employee back to active.
+    if (resolvedStatus === 'Rupture / Clôturé') {
+      if (emp.status !== 'inactive') emp.status = 'on_leave';
+    } else {
+      emp.status = 'active';
+    }
 
-    const seq = String((org.hrContracts?.length || 0) + 1).padStart(3, '0');
+    const seq = String(nextSequenceFromRefs((org.hrContracts || []).map((c) => c.reference))).padStart(3, '0');
     const reference = `CTR-2026-${seq}`;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = madagascarTodayISO();
 
     org.hrContracts!.unshift({
       id: `ctr-${Date.now()}`,
@@ -1012,10 +1422,7 @@ apiGatewayRouter.post('/hr/contracts', (req, res) => {
       startDate: String(startDate || today).slice(0, 10),
       endDate: endDate ? String(endDate).slice(0, 10) : undefined,
       trialPeriodDays: Math.max(0, Number(trialPeriodDays ?? 0)),
-      status:
-        status === 'Période d’essai' || status === 'En passation' || status === 'Rupture / Clôturé'
-          ? status
-          : 'Actif',
+      status: resolvedStatus,
       renewalCount: 0,
       notes: notes ? String(notes).trim() : undefined,
       updatedAt: today,
@@ -1051,7 +1458,7 @@ apiGatewayRouter.patch('/hr/contracts/:id', (req, res) => {
     if (!ctr) return;
     found = true;
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = madagascarTodayISO();
     const emp = org.employees.find((e) => e.id === ctr.employeeId);
 
     if (action === 'renew') {
@@ -1102,7 +1509,11 @@ apiGatewayRouter.patch('/hr/contracts/:id', (req, res) => {
     ctr.updatedAt = today;
 
     if (ctr.status === 'Rupture / Clôturé' && emp) {
-      emp.status = 'inactive';
+      // Only mark the employee inactive when no other contract is still running.
+      const hasOtherActive = (org.hrContracts || []).some(
+        (c) => c.id !== ctr.id && c.employeeId === emp.id && c.status !== 'Rupture / Clôturé'
+      );
+      if (!hasOtherActive) emp.status = 'inactive';
       if (!ctr.terminationDate) ctr.terminationDate = today;
     } else if ((ctr.status === 'Actif' || ctr.status === 'Période d’essai') && emp) {
       emp.status = 'active';
@@ -1157,7 +1568,7 @@ apiGatewayRouter.post('/hr/assets', (req, res) => {
     ensureHrCollections(org);
     const seq = String((org.serviceAssets?.length || 0) + 1).padStart(3, '0');
     const assetCode = `MAT-2026-${seq}`;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = madagascarTodayISO();
     const holder = assignedEmployeeId
       ? org.employees.find((e) => e.id === assignedEmployeeId)
       : undefined;
@@ -1254,7 +1665,7 @@ apiGatewayRouter.patch('/hr/assets/:id/assign', (req, res) => {
       return;
     }
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = madagascarTodayISO();
     const previousHolder = asset.assignedEmployeeName;
 
     asset.assignedEmployeeId = targetEmp.id;
@@ -1313,7 +1724,7 @@ apiGatewayRouter.patch('/hr/assets/:id/return', (req, res) => {
     if (!asset) return;
     found = true;
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = madagascarTodayISO();
     const prevHolder = asset.assignedEmployeeName || 'Collaborateur';
 
     if (
@@ -1398,7 +1809,7 @@ apiGatewayRouter.post('/hr/contracts/:id/send-to-sign', (req, res) => {
     if (existingDoc) return;
 
     const emp = org.employees.find((e) => e.id === ctr.employeeId);
-    const seq = 100 + org.documents.length + 1;
+    const seq = nextSequenceFromRefs(org.documents.map((d) => d.reference));
     const reference = `RH-CTR-2026-0${seq}`;
     const docId = `doc-${Date.now()}-${Math.floor(Math.random() * 999)}`;
 
@@ -1421,7 +1832,7 @@ apiGatewayRouter.post('/hr/contracts/:id/send-to-sign', (req, res) => {
         .join(' '),
       fileName: `contrat_${ctr.reference.toLowerCase()}.html`,
       status: 'En attente de visa',
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: madagascarTodayISO(),
       employeeId: ctr.employeeId,
       employeeMatricule: ctr.employeeMatricule,
       employeeName: ctr.employeeName,
@@ -1463,7 +1874,7 @@ apiGatewayRouter.post('/hr/assets/:id/send-to-sign', (req, res) => {
     if (!ast) return;
     found = true;
 
-    const seq = 100 + org.documents.length + 1;
+    const seq = nextSequenceFromRefs(org.documents.map((d) => d.reference));
     const reference = `RH-MAT-2026-0${seq}`;
     const docId = `doc-${Date.now()}-${Math.floor(Math.random() * 999)}`;
     const emp = ast.assignedEmployeeId
@@ -1488,7 +1899,7 @@ apiGatewayRouter.post('/hr/assets/:id/send-to-sign', (req, res) => {
         .join(' '),
       fileName: `pv_${ast.assetCode.toLowerCase()}.html`,
       status: 'En attente de visa',
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: madagascarTodayISO(),
       employeeId: emp?.id,
       employeeMatricule: emp?.matricule,
       employeeName: emp?.fullName,
@@ -1583,7 +1994,7 @@ function linkSalesDocToDocuments(
   items?: InvoiceLineItem[]
 ): { docId?: string; docRef?: string } {
   if (!org.enabledModules.includes('documents')) return {};
-  const seq = 100 + org.documents.length + 1;
+  const seq = nextSequenceFromRefs(org.documents.map((d) => d.reference));
   const ref = `VISA-VTE-2026-0${seq}`;
   const docId = `doc-${Date.now()}-${Math.floor(Math.random() * 999)}`;
   const linesSummary =
@@ -1600,7 +2011,7 @@ function linkSalesDocToDocuments(
     summaryContent: `${kind} ${refNumber} · NIF ${clientNif} · Total TTC ${totalTtcMga.toLocaleString('fr-FR')} Ar${linesSummary}`,
     fileName: `${refNumber.toLowerCase()}.html`,
     status: 'En attente de visa',
-    createdAt: new Date().toISOString().slice(0, 10),
+    createdAt: madagascarTodayISO(),
   });
   return { docId, docRef: ref };
 }
@@ -1640,9 +2051,9 @@ apiGatewayRouter.post('/sales/invoices', (req, res) => {
   let validationError: string | null = null;
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
-    const seq = 100 + org.invoices.length + 1;
-    const invoiceNumber = `FAC-2026-0${seq}`;
-    const issuedAt = new Date().toISOString().slice(0, 10);
+    const seq = nextSequenceFromRefs(org.invoices.map((i) => i.invoiceNumber));
+    const invoiceNumber = `FAC-2026-${String(seq).padStart(4, '0')}`;
+    const issuedAt = madagascarTodayISO();
     const dueDate = new Date(Date.now() + 15 * 86400_000).toISOString().slice(0, 10);
 
     let resolvedItems: InvoiceLineItem[] | undefined;
@@ -1902,9 +2313,9 @@ apiGatewayRouter.post('/sales/quotes', (req, res) => {
   let validationError: string | null = null;
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
-    const seq = 100 + org.quotes!.length + 1;
-    const quoteNumber = `DEV-2026-0${seq}`;
-    const today = new Date().toISOString().slice(0, 10);
+    const seq = nextSequenceFromRefs((org.quotes || []).map((q) => q.quoteNumber));
+    const quoteNumber = `DEV-2026-${String(seq).padStart(4, '0')}`;
+    const today = madagascarTodayISO();
     const defaultValid = new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10);
 
     let resolvedItems: InvoiceLineItem[] | undefined;
@@ -2052,10 +2463,18 @@ apiGatewayRouter.post('/sales/quotes/:id/convert', (req, res) => {
       conversionError = 'Ce devis a déjà été converti en facture.';
       return;
     }
+    if (quote.status === 'Refusé') {
+      conversionError = 'Un devis refusé ne peut pas être converti en facture.';
+      return;
+    }
+    if (quote.validUntil && quote.validUntil < madagascarTodayISO()) {
+      conversionError = 'Ce devis est expiré et ne peut plus être converti en facture.';
+      return;
+    }
 
-    const seq = 100 + org.invoices.length + 1;
-    const invoiceNumber = `FAC-2026-0${seq}`;
-    const issuedAt = new Date().toISOString().slice(0, 10);
+    const seq = nextSequenceFromRefs(org.invoices.map((i) => i.invoiceNumber));
+    const invoiceNumber = `FAC-2026-${String(seq).padStart(4, '0')}`;
+    const issuedAt = madagascarTodayISO();
     const dueDate = new Date(Date.now() + 15 * 86400_000).toISOString().slice(0, 10);
 
     let resolvedItems: InvoiceLineItem[] | undefined;
@@ -2305,10 +2724,10 @@ apiGatewayRouter.post('/projects/meal/projects', (req, res) => {
     return res.status(400).json({ error: 'Intitulé du projet requis.' });
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = madagascarTodayISO();
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
-    const seq = String(org.mealProjects!.length + 1).padStart(2, '0');
+    const seq = String(nextSequenceFromRefs((org.mealProjects || []).map((p) => p.code))).padStart(2, '0');
     const cleanCode = String(code || `PRJ-2026-${seq}`).trim().toUpperCase();
     const mgrEmp = managerEmployeeId
       ? org.employees.find((e) => e.id === managerEmployeeId)
@@ -2420,7 +2839,7 @@ apiGatewayRouter.post('/projects/meal/activities', (req, res) => {
     }
 
     const existingForPrj = org.mealActivities!.filter((a) => a.projectId === prj.id);
-    const seq = String(existingForPrj.length + 1).padStart(2, '0');
+    const seq = String(nextSequenceFromRefs(org.mealActivities!.filter((a) => a.projectId === prj.id).map((a) => a.code))).padStart(2, '0');
     const cleanCode = String(code || `ACT-${seq}`).trim().toUpperCase();
     const linkedInd = indicatorId
       ? org.mealIndicators.find((i) => i.id === indicatorId)
@@ -2534,7 +2953,7 @@ apiGatewayRouter.post('/projects/meal/reports', (req, res) => {
   }
 
   let missingProject = false;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = madagascarTodayISO();
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
@@ -2548,7 +2967,7 @@ apiGatewayRouter.post('/projects/meal/reports', (req, res) => {
     const resolvedIndId = indicatorId || act?.indicatorId;
     const ind = resolvedIndId ? org.mealIndicators.find((i) => i.id === resolvedIndId) : undefined;
 
-    const seq = String(org.mealActivityReports!.length + 1).padStart(3, '0');
+    const seq = String(nextSequenceFromRefs((org.mealActivityReports || []).map((r) => r.reference))).padStart(3, '0');
     const reference = `RAP-2026-${seq}`;
     const reached = Math.max(0, Math.round(Number(participantsReached || 0)));
     const delivered = Math.max(0, Number(unitsDelivered || 0));
@@ -2557,7 +2976,7 @@ apiGatewayRouter.post('/projects/meal/reports', (req, res) => {
     let linkedDocumentRef: string | undefined;
 
     if (sendToDocuments && org.enabledModules.includes('documents')) {
-      const docSeq = 100 + org.documents.length + 1;
+      const docSeq = nextSequenceFromRefs(org.documents.map((d) => d.reference));
       linkedDocumentRef = `MEAL-RAP-2026-0${docSeq}`;
       linkedDocumentId = `doc-${Date.now()}-${Math.floor(Math.random() * 999)}`;
       org.documents.unshift({
@@ -2582,7 +3001,7 @@ apiGatewayRouter.post('/projects/meal/reports', (req, res) => {
       });
     }
 
-    org.mealActivityReports!.unshift({
+    const report: MealActivityReportRecord = {
       id: `rap-${Date.now()}`,
       reference,
       projectId: prj.id,
@@ -2604,13 +3023,20 @@ apiGatewayRouter.post('/projects/meal/reports', (req, res) => {
       status: 'Soumis',
       linkedDocumentId,
       linkedDocumentRef,
-    });
+    };
+    org.mealActivityReports!.unshift(report);
 
-    if (autoSyncIndicator && ind) {
+    // A submitted activity report marks the linked activity as completed.
+    if (act) {
+      act.status = 'Réalisée';
+    }
+
+    if (autoSyncIndicator && ind && !report.mealSynced && isCountUnit(ind.unit)) {
       const increment = delivered > 0 ? delivered : reached;
       if (increment > 0) {
         ind.actualValue += increment;
         ind.lastMeasuredAt = today;
+        report.mealSynced = true;
       }
     }
 
@@ -2648,7 +3074,7 @@ apiGatewayRouter.patch('/projects/meal/reports/:id', (req, res) => {
     }
 
     if (sendToDocuments && !rap.linkedDocumentId && org.enabledModules.includes('documents')) {
-      const docSeq = 100 + org.documents.length + 1;
+      const docSeq = nextSequenceFromRefs(org.documents.map((d) => d.reference));
       const docRef = `MEAL-RAP-2026-0${docSeq}`;
       const docId = `doc-${Date.now()}-${Math.floor(Math.random() * 999)}`;
       org.documents.unshift({
@@ -2661,7 +3087,7 @@ apiGatewayRouter.patch('/projects/meal/reports/:id', (req, res) => {
         summaryContent: `${rap.projectName}${rap.activityCode ? ` · ${rap.activityCode}` : ''} · Période ${rap.periodLabel} · ${rap.participantsReached} participants, ${rap.unitsDelivered} livrables. Synthèse : ${rap.findingsSummary}`,
         fileName: `${rap.reference.toLowerCase()}.html`,
         status: 'En attente de visa',
-        createdAt: new Date().toISOString().slice(0, 10),
+        createdAt: madagascarTodayISO(),
       });
       rap.linkedDocumentId = docId;
       rap.linkedDocumentRef = docRef;
@@ -2781,7 +3207,7 @@ apiGatewayRouter.post('/projects/meal/indicators', (req, res) => {
     return res.status(400).json({ error: 'Projet/programme et intitulé de l’indicateur requis.' });
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = madagascarTodayISO();
   const validLevels = ['Impact', 'Effet (Outcome)', 'Produit (Output)', 'Activité'] as const;
   const validFreqs = ['Mensuelle', 'Trimestrielle', 'Semestrielle', 'Annuelle'] as const;
 
@@ -2791,7 +3217,7 @@ apiGatewayRouter.post('/projects/meal/indicators', (req, res) => {
     const prj = projectId ? org.mealProjects!.find((p) => p.id === projectId) : undefined;
     const resolvedProjectName = prj?.title || String(projectName).trim();
 
-    const seq = String(org.mealIndicators.length + 1).padStart(2, '0');
+    const seq = String(nextSequenceFromRefs((org.mealIndicators || []).map((i) => i.code))).padStart(2, '0');
     const indicatorCode = String(code || `IND-${seq}`).trim().toUpperCase();
     const baselineNum = Number.isFinite(Number(baselineValue)) ? Number(baselineValue) : 0;
     const targetNum = Number.isFinite(Number(targetValue)) ? Number(targetValue) : 100;
@@ -2859,7 +3285,7 @@ apiGatewayRouter.patch('/projects/meal/indicators/:id', (req, res) => {
     if (notes !== undefined) {
       indicator.notes = String(notes).trim() || undefined;
     }
-    indicator.lastMeasuredAt = new Date().toISOString().slice(0, 10);
+    indicator.lastMeasuredAt = madagascarTodayISO();
 
     appendAuditLog(org, {
       actorName: access.actorName,
@@ -2900,7 +3326,7 @@ apiGatewayRouter.post('/projects/meal/logs', (req, res) => {
     const act = activityId ? org.mealActivities!.find((a) => a.id === activityId) : undefined;
     const resolvedProjectName = prj?.title || String(projectName).trim();
 
-    const seq = String(org.mealLogs.length + 1).padStart(3, '0');
+    const seq = String(nextSequenceFromRefs((org.mealLogs || []).map((l) => l.reference))).padStart(3, '0');
     const reference = `MEAL-2026-${seq}`;
 
     org.mealLogs.unshift({
@@ -2915,7 +3341,7 @@ apiGatewayRouter.post('/projects/meal/logs', (req, res) => {
       summary: String(summary).trim(),
       correctiveAction: String(correctiveAction || 'Analyse et intégration au plan d’amélioration').trim(),
       recordedBy: access.actorName,
-      recordedAt: new Date().toISOString().slice(0, 10),
+      recordedAt: madagascarTodayISO(),
       status: 'Ouvert',
     });
 
@@ -2996,7 +3422,7 @@ const VALID_CONTRACT_KINDS: LegalContractKind[] = [
 
 function linkContractToDocuments(org: OrganizationWorkspace, contract: LegalContractRecord): void {
   if (!org.enabledModules.includes('documents') || contract.linkedDocumentId) return;
-  const seq = 100 + org.documents.length + 1;
+  const seq = nextSequenceFromRefs(org.documents.map((d) => d.reference));
   const isPublic = contract.contractKind === 'Convention Bailleur / Subvention';
   const targetType = isPublic ? 'Établissement public' : 'Client';
   const prefix = isPublic ? 'EP-DOC' : 'VISA-JUR';
@@ -3024,7 +3450,7 @@ function linkContractToDocuments(org: OrganizationWorkspace, contract: LegalCont
       .join(' · '),
     fileName: safeFileName,
     status: 'En attente de visa',
-    createdAt: new Date().toISOString().slice(0, 10),
+    createdAt: madagascarTodayISO(),
   });
   contract.linkedDocumentId = docId;
   contract.linkedDocumentRef = ref;
@@ -3080,7 +3506,7 @@ apiGatewayRouter.post('/finance/fundings', (req, res) => {
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
-    const seq = String(org.fundingSources!.length + 1).padStart(3, '0');
+    const seq = String(nextSequenceFromRefs((org.fundingSources || []).map((f) => f.reference))).padStart(3, '0');
     const ref = `FIN-2026-${seq}`;
     const cleanProject = projectName ? String(projectName).trim() : undefined;
     const cleanPayRef = typeof paymentReference === 'string' ? paymentReference.trim().slice(0, 64) : '';
@@ -3096,11 +3522,11 @@ apiGatewayRouter.post('/finance/fundings', (req, res) => {
       receivedAmountMga: received,
       channel: resolvedChannel,
       paymentReference: cleanPayRef || undefined,
-      startDate: startDate ? String(startDate) : new Date().toISOString().slice(0, 10),
+      startDate: startDate ? String(startDate) : madagascarTodayISO(),
       endDate: endDate ? String(endDate) : undefined,
       status: autoStatus,
       notes: notes ? String(notes).trim() : undefined,
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: madagascarTodayISO(),
     });
 
     appendAuditLog(org, {
@@ -3218,7 +3644,7 @@ apiGatewayRouter.post('/finance/expenses', (req, res) => {
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
-    const seq = String(org.financeExpenses!.length + 1).padStart(3, '0');
+    const seq = String(nextSequenceFromRefs((org.financeExpenses || []).map((e) => e.reference))).padStart(3, '0');
     const ref = `DEP-2026-${seq}`;
 
     const linkedFund = fundingSourceId
@@ -3243,14 +3669,14 @@ apiGatewayRouter.post('/finance/expenses', (req, res) => {
       beneficiary: String(beneficiary).trim(),
       paymentMethod: resolvedMethod,
       paymentReference: cleanExpRef || undefined,
-      expenseDate: expenseDate ? String(expenseDate) : new Date().toISOString().slice(0, 10),
+      expenseDate: expenseDate ? String(expenseDate) : madagascarTodayISO(),
       fundingSourceId: linkedFund?.id,
       fundingSourceTitle: linkedFund ? `${linkedFund.reference} · ${linkedFund.title}` : undefined,
       projectName: resolvedProject,
       legalContractId: linkedContract?.id,
       legalContractRef: linkedContract ? linkedContract.reference || linkedContract.title : undefined,
       status: resolvedStatus,
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: madagascarTodayISO(),
     });
 
     appendAuditLog(org, {
@@ -3338,7 +3764,7 @@ apiGatewayRouter.post('/finance/contracts', (req, res) => {
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
-    const seq = String(org.contracts.length + 1).padStart(3, '0');
+    const seq = String(nextSequenceFromRefs((org.contracts || []).map((c) => c.reference))).padStart(3, '0');
     const ref = `JUR-2026-${seq}`;
     const linkedFund = fundingSourceId
       ? org.fundingSources!.find((f) => f.id === fundingSourceId)
@@ -3352,7 +3778,7 @@ apiGatewayRouter.post('/finance/contracts', (req, res) => {
       counterparty: String(counterparty).trim(),
       category: String(category || resolvedKind).trim(),
       amountMga: parsedAmount,
-      startDate: startDate ? String(startDate) : new Date().toISOString().slice(0, 10),
+      startDate: startDate ? String(startDate) : madagascarTodayISO(),
       expiresAt: String(expiresAt),
       projectName: (projectName ? String(projectName).trim() : '') || linkedFund?.projectName || undefined,
       fundingSourceId: linkedFund?.id,
@@ -3493,7 +3919,7 @@ apiGatewayRouter.post('/documents', (req, res) => {
           ? 'Employé / Personnel RH'
           : 'Client';
 
-    const seq = 100 + org.documents.length + 1;
+    const seq = nextSequenceFromRefs(org.documents.map((d) => d.reference));
     const prefix =
       resolvedTargetType === 'Établissement public'
         ? 'EP-DOC'
@@ -3528,7 +3954,7 @@ apiGatewayRouter.post('/documents', (req, res) => {
         `Document officiel émis par ${org.name} à l'attention de ${resolvedCounterparty}.`,
       fileName: safeFileName,
       status: 'En attente de visa',
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: madagascarTodayISO(),
       employeeId: emp?.id,
       employeeMatricule: emp?.matricule,
       employeeName: emp?.fullName,
@@ -3583,12 +4009,21 @@ apiGatewayRouter.patch('/documents/stamp', (req, res) => {
   res.json(serializeOrgState(nextOrg));
 });
 
-// Any active member/employee in the org has the right to sign when Documents module is active
+// The official organisation visa & stamp is a management act: it requires the
+// documents_sign:approve (or documents_sign:update) permission. Any member may
+// still use /employee-sign below to sign as themselves.
 apiGatewayRouter.post('/documents/:id/sign', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
   if (!ctx.org.enabledModules.includes('documents')) {
     return res.status(403).json({ error: `Module "documents" non activé pour l’espace ${ctx.org.name}.` });
+  }
+  const approveAccess = checkAccess(ctx, 'documents_sign', 'approve', 'documents');
+  if (!approveAccess.allowed) {
+    const updateAccess = checkAccess(ctx, 'documents_sign', 'update', 'documents');
+    if (!updateAccess.allowed) {
+      return res.status(updateAccess.statusCode).json({ error: updateAccess.error });
+    }
   }
   const role = ctx.org.roles.find((r) => r.id === ctx.effectiveMember.roleId) || ctx.org.roles[0];
   const actorName = ctx.effectiveMember.fullName || 'Collaborateur';
@@ -3614,7 +4049,7 @@ apiGatewayRouter.post('/documents/:id/sign', (req, res) => {
       org.organizationStampUrl = stampImageUrl;
     }
 
-    const stampNow = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    const stampNow = madagascarNowStamp();
     const hash = `MHUB-SIG-${Math.floor(10000000 + Math.random() * 89999999).toString(16).toUpperCase()}`;
 
     doc.signedByFirstName = signerFirst;
@@ -3654,20 +4089,35 @@ apiGatewayRouter.post('/documents/:id/employee-sign', (req, res) => {
   if (!ctx.org.enabledModules.includes('documents')) {
     return res.status(403).json({ error: `Module "documents" non activé pour l’espace ${ctx.org.name}.` });
   }
+  if (ctx.session.clientType === 'mobile') {
+    const access = checkAccess(ctx, 'documents_sign', 'create', 'documents');
+    if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  }
   const role = ctx.org.roles.find((r) => r.id === ctx.effectiveMember.roleId) || ctx.org.roles[0];
   const actorName = ctx.effectiveMember.fullName || 'Collaborateur';
   const actorRole = role?.name || 'Collaborateur';
 
   const { id } = req.params;
   const { firstName, fullName, employeeId } = req.body ?? {};
+  const ownEmployee =
+    ctx.session.clientType === 'mobile' ? resolveMemberEmployee(ctx.org, ctx.realMember) : undefined;
 
   let found = false;
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     const doc = org.documents.find((d) => d.id === id);
     if (!doc) return;
+    if (
+      ctx.session.clientType === 'mobile' &&
+      doc.employeeId !== ownEmployee?.id &&
+      doc.recipientMemberId !== ctx.realMember.id
+    ) {
+      return;
+    }
     found = true;
 
-    const targetEmp = employeeId
+    const targetEmp = ctx.session.clientType === 'mobile'
+      ? ownEmployee
+      : employeeId
       ? org.employees.find((e) => e.id === employeeId)
       : doc.employeeId
         ? org.employees.find((e) => e.id === doc.employeeId)
@@ -3685,7 +4135,7 @@ apiGatewayRouter.post('/documents/:id/employee-sign', (req, res) => {
     }
 
     const svgPath = generateAutoSignatureSvg(resolvedFirst);
-    const stampNow = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    const stampNow = madagascarNowStamp();
     const hash = `MHUB-EMP-${Math.floor(10000000 + Math.random() * 89999999).toString(16).toUpperCase()}`;
 
     doc.requiresEmployeeSignature = true;
@@ -3706,7 +4156,7 @@ apiGatewayRouter.post('/documents/:id/employee-sign', (req, res) => {
   });
 
   if (!found) return res.status(404).json({ error: 'Document introuvable.' });
-  res.json(serializeOrgState(nextOrg));
+  res.json(serializeStateForContext(ctx, nextOrg));
 });
 
 // Any active employee can submit a filled administrative form/request into the document vault
@@ -3716,6 +4166,8 @@ apiGatewayRouter.post('/documents/admin-request', (req, res) => {
   if (!ctx.org.enabledModules.includes('documents')) {
     return res.status(403).json({ error: `Module "documents" non activé pour l’espace ${ctx.org.name}.` });
   }
+  const access = checkAccess(ctx, 'documents_sign', 'create', 'documents');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
   const role = ctx.org.roles.find((r) => r.id === ctx.effectiveMember.roleId) || ctx.org.roles[0];
   const actorName = ctx.effectiveMember.fullName || 'Collaborateur';
   const actorRole = role?.name || 'Collaborateur';
@@ -3727,16 +4179,23 @@ apiGatewayRouter.post('/documents/admin-request', (req, res) => {
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
-    const matchedEmp = employeeId
-      ? org.employees.find((e) => e.id === employeeId)
-      : org.employees.find((e) => e.fullName.toLowerCase() === actorName.toLowerCase());
+    const matchedEmp =
+      (ctx.session.clientType === 'mobile'
+        ? resolveMemberEmployee(org, ctx.realMember)
+        : employeeId
+          ? org.employees.find((e) => e.id === employeeId)
+          : undefined) ||
+      resolveMemberEmployee(org, ctx.effectiveMember) ||
+      org.employees.find(
+        (e) => normalizeName(e.fullName) === normalizeName(actorName)
+      );
 
     const resolvedName = matchedEmp?.fullName || actorName;
     const resolvedCounterparty = matchedEmp
       ? `${matchedEmp.fullName} (${matchedEmp.matricule})`
       : resolvedName;
 
-    const seq = 100 + org.documents.length + 1;
+    const seq = nextSequenceFromRefs(org.documents.map((d) => d.reference));
     const reference = `ADM-RH-2026-0${seq}`;
     const docId = `doc-${Date.now()}`;
     const safeFileName =
@@ -3748,7 +4207,7 @@ apiGatewayRouter.post('/documents/admin-request', (req, res) => {
 
     const shouldAutoEmpSign = Boolean(signAsEmployee);
     const firstName = resolvedName.split(' ')[0] || 'Employé';
-    const stampNow = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    const stampNow = madagascarNowStamp();
     const hash = shouldAutoEmpSign
       ? `MHUB-EMP-${Math.floor(10000000 + Math.random() * 89999999).toString(16).toUpperCase()}`
       : undefined;
@@ -3765,7 +4224,7 @@ apiGatewayRouter.post('/documents/admin-request', (req, res) => {
         `Formulaire administratif soumis par ${resolvedCounterparty} au sein de ${org.name}.`,
       fileName: safeFileName,
       status: shouldAutoEmpSign ? 'Signé par Employé (Attente Visa)' : 'En attente de visa',
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: madagascarTodayISO(),
       employeeId: matchedEmp?.id,
       employeeMatricule: matchedEmp?.matricule,
       employeeName: resolvedName,
@@ -3792,7 +4251,7 @@ apiGatewayRouter.post('/documents/admin-request', (req, res) => {
     });
   });
 
-  res.status(201).json(serializeOrgState(nextOrg));
+  res.status(201).json(serializeStateForContext(ctx, nextOrg));
 });
 
 // 17. Entraide & Formations / Dons (Entreprises, Secteur Public & ONG) — Linked to Projects, MEAL, HR & Finance
@@ -3852,7 +4311,7 @@ apiGatewayRouter.post('/entraide/trainings', (req, res) => {
       trainerEmployeeId: trainerEmp?.id,
       trainerMatricule: trainerEmp?.matricule,
       trainerDepartment: trainerEmp?.department,
-      sessionDate: String(sessionDate || new Date().toISOString().slice(0, 10)),
+      sessionDate: String(sessionDate || madagascarTodayISO()),
       location: String(location || org.city).trim(),
       capacity: Math.max(5, Number(capacity || 30)),
       isPaid: paidFlag,
@@ -3906,7 +4365,7 @@ apiGatewayRouter.post('/entraide/trainings/:id/enroll', (req, res) => {
     if (!trn) return;
     found = true;
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = madagascarTodayISO();
     const resolvedType =
       participantType === 'Employé / Personnel RH' || participantType === 'Partenaire local'
         ? participantType
@@ -3933,7 +4392,7 @@ apiGatewayRouter.post('/entraide/trainings/:id/enroll', (req, res) => {
           : 'MVola';
       const prefix =
         method === 'MVola' ? 'MV' : method === 'Orange Money' ? 'OM' : method === 'Airtel Money' ? 'AM' : 'VIR';
-      const seq = String(org.invoices.length + 1).padStart(3, '0');
+      const seq = String(nextSequenceFromRefs(org.invoices.map((i) => i.invoiceNumber))).padStart(3, '0');
       linkedInvoiceNumber = `ENT-2026-${seq}`;
       const customRef = typeof paymentReference === 'string' ? paymentReference.trim().slice(0, 64) : '';
       const resolvedRef = customRef || `${prefix}-ENT-${Math.floor(1000 + Math.random() * 8999)}`;
@@ -4001,9 +4460,13 @@ apiGatewayRouter.post('/entraide/trainings/:id/enroll', (req, res) => {
       });
     }
 
-    if (resolvedAttendance === 'Présent / Certifié' && trn.autoSyncMeal && trn.mealIndicatorId) {
+    if (
+      resolvedAttendance === 'Présent / Certifié' &&
+      trn.autoSyncMeal &&
+      trn.mealIndicatorId
+    ) {
       const ind = org.mealIndicators.find((m) => m.id === trn.mealIndicatorId);
-      if (ind) {
+      if (ind && isCountUnit(ind.unit)) {
         ind.actualValue += 1;
         ind.lastMeasuredAt = today;
       }
@@ -4042,13 +4505,13 @@ apiGatewayRouter.patch('/entraide/trainings/:id/enrollments/:enrollmentId', (req
 
     if (trn.autoSyncMeal && trn.mealIndicatorId && prevStatus !== attendanceStatus) {
       const ind = org.mealIndicators.find((m) => m.id === trn.mealIndicatorId);
-      if (ind) {
+      if (ind && isCountUnit(ind.unit)) {
         if (attendanceStatus === 'Présent / Certifié') {
           ind.actualValue += 1;
-          ind.lastMeasuredAt = new Date().toISOString().slice(0, 10);
+          ind.lastMeasuredAt = madagascarTodayISO();
         } else if (prevStatus === 'Présent / Certifié') {
           ind.actualValue = Math.max(0, ind.actualValue - 1);
-          ind.lastMeasuredAt = new Date().toISOString().slice(0, 10);
+          ind.lastMeasuredAt = madagascarTodayISO();
         }
       }
     }
@@ -4097,7 +4560,7 @@ apiGatewayRouter.post('/entraide/distributions', (req, res) => {
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
-    const seq = String(org.distributions.length + 1).padStart(3, '0');
+    const seq = String(nextSequenceFromRefs((org.distributions || []).map((d) => d.reference))).padStart(3, '0');
     const reference = `DIST-2026-${seq}`;
     const qty = Math.max(1, Number(quantityDistributed || 1));
 
@@ -4146,7 +4609,7 @@ apiGatewayRouter.post('/entraide/distributions', (req, res) => {
       quantityDistributed: qty,
       unitLabel: String(unitLabel || 'unités').trim(),
       unitValueMga: Math.max(0, Number(unitValueMga || 0)),
-      distributionDate: new Date().toISOString().slice(0, 10),
+      distributionDate: madagascarTodayISO(),
       status: 'Planifiée',
       responsibleEmployeeId: respEmp?.id,
       responsibleName: respEmp?.fullName,
@@ -4195,7 +4658,7 @@ apiGatewayRouter.patch('/entraide/distributions/:id/status', (req, res) => {
     if (!dist) return;
     found = true;
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = madagascarTodayISO();
     if (
       paymentMethod === 'Espèces' ||
       paymentMethod === 'MVola' ||
@@ -4212,10 +4675,21 @@ apiGatewayRouter.patch('/entraide/distributions/:id/status', (req, res) => {
 
     dist.status = status;
 
+    // Roll back the MEAL indicator increment when a distribution is moved back
+    // out of the "Distribuée" state (mirrors training attendance rollback).
+    if (status !== 'Distribuée' && dist.mealSynced && dist.mealIndicatorId) {
+      const ind = org.mealIndicators.find((m) => m.id === dist.mealIndicatorId);
+      if (ind) {
+        ind.actualValue = Math.max(0, ind.actualValue - dist.quantityDistributed);
+        ind.lastMeasuredAt = today;
+      }
+      dist.mealSynced = false;
+    }
+
     if (status === 'Distribuée') {
       if (dist.autoSyncMeal && dist.mealIndicatorId && !dist.mealSynced) {
         const ind = org.mealIndicators.find((m) => m.id === dist.mealIndicatorId);
-        if (ind) {
+        if (ind && isCountUnit(ind.unit)) {
           ind.actualValue += dist.quantityDistributed;
           ind.lastMeasuredAt = today;
           dist.mealSynced = true;
@@ -4231,17 +4705,18 @@ apiGatewayRouter.patch('/entraide/distributions/:id/status', (req, res) => {
           (dist.paymentMethod && dist.paymentMethod !== 'Nature'));
 
       if (shouldImputeFinance) {
-        const expSeq = String(org.financeExpenses!.length + 1).padStart(3, '0');
+        const expSeq = String(nextSequenceFromRefs((org.financeExpenses || []).map((e) => e.reference))).padStart(3, '0');
         const expRef = `DEP-2026-${expSeq}`;
         const expMethod: 'Virement' | 'MVola' | 'Orange Money' | 'Airtel Money' | 'Espèces' =
           dist.paymentMethod && dist.paymentMethod !== 'Nature' ? dist.paymentMethod : 'Espèces';
+        const expPcg = EXPENSE_PCG_MAP['Activité terrain / MEAL'];
 
         org.financeExpenses!.unshift({
           id: `exp-dist-${Date.now()}`,
           reference: expRef,
           label: `${dist.distributionType || 'Don / Dotation'} — ${dist.itemName} (${dist.reference})`,
           category: 'Activité terrain / MEAL',
-          pcgAccount: EXPENSE_PCG_MAP['Activité terrain / MEAL'],
+          pcgAccount: expPcg,
           amountMga: totalVal,
           beneficiary: dist.beneficiaryGroup,
           paymentMethod: expMethod,
@@ -4259,7 +4734,7 @@ apiGatewayRouter.patch('/entraide/distributions/:id/status', (req, res) => {
           actorName: access.actorName,
           actorRole: access.actorRole,
           serviceName: 'finance-projects-service',
-          action: 'Don / Distribution imputé en Finance PCG 623',
+          action: `Don / Distribution imputé en Finance PCG ${expPcg}`,
           resourceRef: `${expRef} · ${dist.reference} · ${totalVal.toLocaleString('fr-FR')} Ar`,
         });
       }
@@ -4283,7 +4758,7 @@ apiGatewayRouter.get('/mobile/my-qr-pass', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = madagascarTodayISO();
   const matchedEmp = ctx.org.employees.find(
     (e) => e.fullName.toLowerCase() === ctx.effectiveMember.fullName.toLowerCase()
   );
@@ -4311,6 +4786,8 @@ apiGatewayRouter.post('/documents/peer-share', (req, res) => {
   if (!ctx.org.enabledModules.includes('documents')) {
     return res.status(403).json({ error: `Module "documents" non activé pour l’espace ${ctx.org.name}.` });
   }
+  const access = checkAccess(ctx, 'documents_sign', 'create', 'documents');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
 
   const role = ctx.org.roles.find((r) => r.id === ctx.effectiveMember.roleId) || ctx.org.roles[0];
   const { recipientMemberId, title, category, summaryContent, fileName, attachmentDataUrl } = req.body ?? {};
@@ -4327,7 +4804,7 @@ apiGatewayRouter.post('/documents/peer-share', (req, res) => {
       return;
     }
 
-    const seq = 100 + org.documents.length + 1;
+    const seq = nextSequenceFromRefs(org.documents.map((d) => d.reference));
     const reference = `COL-DOC-2026-0${seq}`;
     const docId = `doc-peer-${Date.now()}`;
     const safeFileName =
@@ -4337,9 +4814,7 @@ apiGatewayRouter.post('/documents/peer-share', (req, res) => {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '_')}.html`;
 
-    const matchedSenderEmp = org.employees.find(
-      (e) => e.fullName.toLowerCase() === ctx.effectiveMember.fullName.toLowerCase()
-    );
+    const matchedSenderEmp = resolveMemberEmployee(org, ctx.effectiveMember);
 
     org.documents.unshift({
       id: docId,
@@ -4353,7 +4828,7 @@ apiGatewayRouter.post('/documents/peer-share', (req, res) => {
         `Document partagé par ${ctx.effectiveMember.fullName} avec ${recipient.fullName}.`,
       fileName: safeFileName,
       status: 'En attente de visa',
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: madagascarTodayISO(),
       employeeId: matchedSenderEmp?.id,
       employeeMatricule: matchedSenderEmp?.matricule,
       employeeName: ctx.effectiveMember.fullName,
@@ -4389,18 +4864,20 @@ apiGatewayRouter.post('/documents/peer-share', (req, res) => {
   });
 
   if (errMsg) return res.status(404).json({ error: errMsg });
-  res.status(201).json(serializeOrgState(nextOrg));
+  res.status(201).json(serializeStateForContext(ctx, nextOrg));
 });
 
 apiGatewayRouter.patch('/documents/:id/peer-ack', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
+  const access = checkAccess(ctx, 'documents_sign', 'create', 'documents');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
 
   const { id } = req.params;
   let found = false;
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     const doc = org.documents.find((d) => d.id === id);
-    if (!doc) return;
+    if (!doc || !doc.isPeerExchange || doc.recipientMemberId !== ctx.effectiveMember.id) return;
     found = true;
     doc.peerAcknowledgedAt = new Date().toISOString().replace('T', ' ').slice(0, 16);
 
@@ -4418,7 +4895,7 @@ apiGatewayRouter.patch('/documents/:id/peer-ack', (req, res) => {
   });
 
   if (!found) return res.status(404).json({ error: 'Document introuvable.' });
-  res.json(serializeOrgState(nextOrg));
+  res.json(serializeStateForContext(ctx, nextOrg));
 });
 
 apiGatewayRouter.post('/meetings', (req, res) => {
@@ -4435,7 +4912,7 @@ apiGatewayRouter.post('/meetings', (req, res) => {
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
     ensureHrCollections(org);
-    const seq = String(org.meetings!.length + 1).padStart(3, '0');
+    const seq = String(nextSequenceFromRefs((org.meetings || []).map((m) => m.reference))).padStart(3, '0');
     const reference = `REU-2026-${seq}`;
     const resolvedCat = validCats.includes(category) ? category : 'Équipe RH';
     const resolvedMode = validModes.includes(mode) ? mode : 'Hybride';
@@ -4462,7 +4939,7 @@ apiGatewayRouter.post('/meetings', (req, res) => {
           respondedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
         },
       ],
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: madagascarTodayISO(),
     });
 
     appendNotification(org, {
@@ -4568,7 +5045,323 @@ apiGatewayRouter.patch('/notifications/read-all', (req, res) => {
   res.json(serializeOrgState(nextOrg));
 });
 
+// 18. Deletions (RBAC delete permission) — previously the "Suppr." column was
+// decorative and no DELETE route existed. Each resource is protected by the
+// matching resource:delete permission.
+apiGatewayRouter.delete('/hr/employees/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'rh_paie', 'delete', 'hr');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  let removed = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const emp = org.employees.find((e) => e.id === id);
+    if (!emp) return;
+    org.employees = org.employees.filter((e) => e.id !== id);
+    org.hrContracts = (org.hrContracts || []).filter((c) => c.employeeId !== id);
+    org.leaves = org.leaves.filter((l) => l.employeeId !== id);
+    const linkedMember = org.members.find((m) => m.employeeId === id);
+    if (linkedMember) delete linkedMember.employeeId;
+    removed = true;
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'hr-payroll-service',
+      action: 'Dossier employé supprimé',
+      resourceRef: `${emp.matricule} · ${emp.fullName}`,
+    });
+  });
+  if (!removed) return res.status(404).json({ error: 'Employé introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.delete('/hr/leaves/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'conges', 'delete', 'hr');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  let removed = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const before = org.leaves.length;
+    org.leaves = org.leaves.filter((l) => l.id !== id);
+    removed = org.leaves.length < before;
+    if (removed) {
+      appendAuditLog(org, {
+        actorName: access.actorName,
+        actorRole: access.actorRole,
+        serviceName: 'hr-payroll-service',
+        action: 'Demande de congé supprimée',
+        resourceRef: id,
+      });
+    }
+  });
+  if (!removed) return res.status(404).json({ error: 'Demande introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.delete('/sales/invoices/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'delete', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  let removed = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const inv = org.invoices.find((i) => i.id === id);
+    if (!inv) return;
+    if (inv.status !== 'cancelled') {
+      removed = false;
+      return;
+    }
+    org.invoices = org.invoices.filter((i) => i.id !== id);
+    removed = true;
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'sales-crm-service',
+      action: 'Facture annulée supprimée',
+      resourceRef: inv.invoiceNumber,
+    });
+  });
+  if (!removed) return res.status(404).json({ error: 'Facture introuvable ou non annulée.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.delete('/sales/quotes/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'delete', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  let removed = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const before = (org.quotes || []).length;
+    org.quotes = (org.quotes || []).filter((q) => q.id !== id);
+    removed = (org.quotes || []).length < before;
+    if (removed) {
+      appendAuditLog(org, {
+        actorName: access.actorName,
+        actorRole: access.actorRole,
+        serviceName: 'sales-crm-service',
+        action: 'Devis supprimé',
+        resourceRef: id,
+      });
+    }
+  });
+  if (!removed) return res.status(404).json({ error: 'Devis introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.delete('/sales/leads/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'crm', 'delete', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  let removed = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const before = org.leads.length;
+    org.leads = org.leads.filter((l) => l.id !== id);
+    removed = org.leads.length < before;
+    if (removed) {
+      appendAuditLog(org, {
+        actorName: access.actorName,
+        actorRole: access.actorRole,
+        serviceName: 'sales-crm-service',
+        action: 'Prospect CRM supprimé',
+        resourceRef: id,
+      });
+    }
+  });
+  if (!removed) return res.status(404).json({ error: 'Prospect introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.delete('/inventory/items/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'achats_stocks', 'delete', 'inventory');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  let removed = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const item = org.inventory.find((i) => i.id === id);
+    if (!item) return;
+    if (item.quantityOnHand > 0) return;
+    org.inventory = org.inventory.filter((i) => i.id !== id);
+    removed = true;
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'inventory-service',
+      action: 'Article de stock supprimé',
+      resourceRef: `${item.sku} · ${item.name}`,
+    });
+  });
+  if (!removed) return res.status(404).json({ error: 'Article introuvable ou stock non nul.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.delete('/finance/contracts/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'finance_juridique', 'delete', 'finance');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  let removed = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const before = org.contracts.length;
+    org.contracts = org.contracts.filter((c) => c.id !== id);
+    removed = org.contracts.length < before;
+    if (removed) {
+      appendAuditLog(org, {
+        actorName: access.actorName,
+        actorRole: access.actorRole,
+        serviceName: 'finance-projects-service',
+        action: 'Contrat juridique supprimé',
+        resourceRef: id,
+      });
+    }
+  });
+  if (!removed) return res.status(404).json({ error: 'Contrat introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.delete('/projects/meal/projects/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'projets_kanban', 'delete', 'projects');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  let removed = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    if (!org.mealProjects!.some((p) => p.id === id)) return;
+    org.mealProjects = org.mealProjects!.filter((p) => p.id !== id);
+    org.mealActivities = (org.mealActivities || []).filter((a) => a.projectId !== id);
+    org.tasks = org.tasks.filter((t) => t.projectId !== id);
+    removed = true;
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'finance-projects-service',
+      action: 'Projet MEAL supprimé',
+      resourceRef: id,
+    });
+  });
+  if (!removed) return res.status(404).json({ error: 'Projet MEAL introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.delete('/projects/meal/indicators/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'projets_kanban', 'delete', 'projects');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  let removed = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    if (!Array.isArray(org.mealIndicators)) org.mealIndicators = [];
+    const before = org.mealIndicators.length;
+    org.mealIndicators = org.mealIndicators.filter((i) => i.id !== id);
+    removed = org.mealIndicators.length < before;
+    if (removed) {
+      appendAuditLog(org, {
+        actorName: access.actorName,
+        actorRole: access.actorRole,
+        serviceName: 'finance-projects-service',
+        action: 'Indicateur MEAL supprimé',
+        resourceRef: id,
+      });
+    }
+  });
+  if (!removed) return res.status(404).json({ error: 'Indicateur introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.delete('/projects/tasks/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'projets_kanban', 'delete', 'projects');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  let removed = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const before = org.tasks.length;
+    org.tasks = org.tasks.filter((t) => t.id !== id);
+    removed = org.tasks.length < before;
+    if (removed) {
+      appendAuditLog(org, {
+        actorName: access.actorName,
+        actorRole: access.actorRole,
+        serviceName: 'finance-projects-service',
+        action: 'Activité Kanban supprimée',
+        resourceRef: id,
+      });
+    }
+  });
+  if (!removed) return res.status(404).json({ error: 'Activité introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.delete('/documents/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'documents_sign', 'delete', 'documents');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  let removed = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const before = org.documents.length;
+    org.documents = org.documents.filter((d) => d.id !== id);
+    removed = org.documents.length < before;
+    if (removed) {
+      appendAuditLog(org, {
+        actorName: access.actorName,
+        actorRole: access.actorRole,
+        serviceName: 'docs-signature-service',
+        action: 'Document supprimé',
+        resourceRef: id,
+      });
+    }
+  });
+  if (!removed) return res.status(404).json({ error: 'Document introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.delete('/rbac/members/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'permissions_admin', 'delete');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  let removed = false;
+  let ownerLocked = false;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const member = org.members.find((m) => m.id === id);
+    if (!member) return;
+    if (member.roleId === 'role-owner') {
+      ownerLocked = true;
+      return;
+    }
+    org.members = org.members.filter((m) => m.id !== id);
+    removed = true;
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'auth-service',
+      action: 'Membre supprimé',
+      resourceRef: member.fullName,
+    });
+  });
+  if (ownerLocked) return res.status(403).json({ error: 'Le compte propriétaire ne peut pas être supprimé.' });
+  if (!removed) return res.status(404).json({ error: 'Membre introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
 apiGatewayRouter.use((_req, res) => {
   res.status(404).json({ error: 'Endpoint API introuvable.' });
 });
-

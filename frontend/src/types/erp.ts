@@ -41,6 +41,7 @@ export interface OrgMember {
   department: string;
   status: 'active' | 'invited' | 'suspended';
   joinedAt: string;
+  employeeId?: string;
 }
 
 export interface OrganizationDirectoryItem {
@@ -238,6 +239,7 @@ export interface Employee {
   ostieNumber: string;
   hireDate: string;
   status: 'active' | 'on_leave' | 'inactive';
+  memberId?: string;
 }
 
 export interface AttendanceRuleConfig {

@@ -14,6 +14,7 @@ import type { MobileErpState } from '../types/mobile';
 interface LeavesAndHrScreenProps {
   palette: MobilePalette;
   erpState: MobileErpState;
+  activeMemberId: string;
   activeMemberName: string;
   canApproveLeaves: boolean;
   onSubmitLeave: (payload: Record<string, unknown>) => Promise<void>;
@@ -28,9 +29,17 @@ const LEAVE_TYPES = [
   'Absence sans solde',
 ];
 
+const madagascarToday = new Date(Date.now() + 3 * 60 * 60 * 1000)
+  .toISOString()
+  .slice(0, 10);
+const madagascarTwoDaysFromNow = new Date(Date.now() + 3 * 60 * 60 * 1000 + 2 * 86400_000)
+  .toISOString()
+  .slice(0, 10);
+
 export const LeavesAndHrScreen: React.FC<LeavesAndHrScreenProps> = ({
   palette,
   erpState,
+  activeMemberId,
   activeMemberName,
   canApproveLeaves,
   onSubmitLeave,
@@ -39,25 +48,28 @@ export const LeavesAndHrScreen: React.FC<LeavesAndHrScreenProps> = ({
   const [subTab, setSubTab] = useState<'leaves' | 'payroll' | 'profile'>('leaves');
   const [showForm, setShowForm] = useState(false);
   const [leaveType, setLeaveType] = useState(LEAVE_TYPES[0]);
-  const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
-  const [endDate, setEndDate] = useState(new Date(Date.now() + 2 * 86400_000).toISOString().slice(0, 10));
-  const [daysCount, setDaysCount] = useState('3');
+  const [startDate, setStartDate] = useState(madagascarToday);
+  const [endDate, setEndDate] = useState(madagascarTwoDaysFromNow);
   const [interimName, setInterimName] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const matchedEmp = erpState.employees.find(
-    (e) => e.fullName.toLowerCase() === activeMemberName.toLowerCase()
+  const activeMember = erpState.members.find((member) => member.id === activeMemberId);
+  const memberEmployeeMatches = erpState.employees.filter(
+    (employee) =>
+      employee.memberId === activeMember?.id ||
+      employee.id === activeMember?.employeeId
   );
+  const matchedEmp = memberEmployeeMatches.length === 1 ? memberEmployeeMatches[0] : undefined;
   const myPayroll =
     erpState.payrollByEmployee.find(
-      (p) => p.fullName.toLowerCase() === activeMemberName.toLowerCase()
-    ) || erpState.payrollByEmployee[0];
+      (payroll) => payroll.employeeId === matchedEmp?.id
+    );
   const myContracts = (erpState.hrContracts || []).filter(
-    (c) => !matchedEmp || c.employeeId === matchedEmp.id
+    (contract) => Boolean(matchedEmp && contract.employeeId === matchedEmp.id)
   );
   const myAssets = (erpState.serviceAssets || []).filter(
-    (a) => !matchedEmp || a.assignedEmployeeId === matchedEmp.id
+    (asset) => Boolean(matchedEmp && asset.assignedEmployeeId === matchedEmp.id)
   );
 
   const handleSendLeave = async () => {
@@ -69,7 +81,6 @@ export const LeavesAndHrScreen: React.FC<LeavesAndHrScreenProps> = ({
         leaveType,
         startDate: startDate.trim(),
         endDate: endDate.trim(),
-        daysCount: Number(daysCount || 1),
         interimName: interimName.trim() || undefined,
         reason: reason.trim() || 'Demande envoyée depuis MisainaHUB Mobile',
       });
@@ -182,7 +193,7 @@ export const LeavesAndHrScreen: React.FC<LeavesAndHrScreenProps> = ({
                   />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.label, { color: palette.fg }]}>Reprise (AAAA-MM-JJ)</Text>
+                  <Text style={[styles.label, { color: palette.fg }]}>Dernier jour d’absence</Text>
                   <TextInput
                     value={endDate}
                     onChangeText={setEndDate}
@@ -191,17 +202,7 @@ export const LeavesAndHrScreen: React.FC<LeavesAndHrScreenProps> = ({
                 </View>
               </View>
 
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                <View style={{ width: 92 }}>
-                  <Text style={[styles.label, { color: palette.fg }]}>Nb jours</Text>
-                  <TextInput
-                    value={daysCount}
-                    onChangeText={setDaysCount}
-                    keyboardType="numeric"
-                    style={[styles.input, { borderColor: palette.border, color: palette.fg, backgroundColor: palette.bg }]}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
+              <View style={{ marginTop: 8 }}>
                   <Text style={[styles.label, { color: palette.fg }]}>Intérim assuré par</Text>
                   <TextInput
                     value={interimName}
@@ -210,7 +211,6 @@ export const LeavesAndHrScreen: React.FC<LeavesAndHrScreenProps> = ({
                     placeholderTextColor={palette.mutedFg}
                     style={[styles.input, { borderColor: palette.border, color: palette.fg, backgroundColor: palette.bg }]}
                   />
-                </View>
               </View>
 
               <Text style={[styles.label, { color: palette.fg, marginTop: 8 }]}>Motif / Notes</Text>

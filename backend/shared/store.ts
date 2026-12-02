@@ -46,6 +46,7 @@ export interface OrgMemberRecord {
   department: string;
   status: 'active' | 'invited' | 'suspended';
   joinedAt: string;
+  employeeId?: string;
 }
 
 export type HrContractType =
@@ -70,6 +71,7 @@ export interface EmployeeRecord {
   ostieNumber: string;
   hireDate: string;
   status: 'active' | 'on_leave' | 'inactive';
+  memberId?: string;
 }
 
 export interface AttendanceRuleConfig {
@@ -357,6 +359,7 @@ export interface MealActivityReportRecord {
   status: 'Soumis' | 'Validé MEAL' | 'Visé Direction';
   linkedDocumentId?: string;
   linkedDocumentRef?: string;
+  mealSynced?: boolean;
 }
 
 export interface KanbanTaskRecord {
@@ -594,6 +597,7 @@ export interface BigDataDatasetRecord {
     cellsNormalized: number;
     missingValuesHandled: number;
     headerRowDetected: number;
+    rowsTruncated?: number;
   };
   anomalies: Array<{
     severity: 'info' | 'warning' | 'critical';
@@ -794,6 +798,58 @@ export interface AuthSessionRecord {
   organizationId: string;
   memberId: string;
   createdAt: string;
+  expiresAt?: string;
+  clientType?: 'web' | 'mobile';
+}
+
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function madagascarTodayISO(now: Date = new Date()): string {
+  // Madagascar is UTC+3 year-round. Derive the local calendar date deterministically.
+  const madagascar = new Date(now.getTime() + 3 * 60 * 60 * 1000);
+  return madagascar.toISOString().slice(0, 10);
+}
+
+export function madagascarNowStamp(now: Date = new Date()): string {
+  const madagascar = new Date(now.getTime() + 3 * 60 * 60 * 1000);
+  return madagascar.toISOString().replace('T', ' ').slice(0, 19);
+}
+
+// Returns true when a MEAL indicator unit represents a countable quantity
+// (participants, items, sessions...). Percentage/rate units must not receive
+// raw count increments from activity reports, trainings or distributions.
+export function isCountUnit(unit: string | undefined | null): boolean {
+  const u = normalizeUnit(unit);
+  if (!u) return true;
+  if (u === '%' || u === 'pct' || u === 'percent' || u === 'pourcentage') return false;
+  if (/(%|pourcent|percent|taux|rate)/.test(u)) return false;
+  return true;
+}
+
+function normalizeUnit(unit: string | undefined | null): string {
+  return String(unit || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+// Compute the next monotonic sequence number from existing references so that
+// deletions never cause duplicate codes (e.g. MH-003, FAC-2026-0101, FIN-2026-001).
+export function nextSequenceFromRefs(
+  refs: Array<string | undefined | null>,
+  fallbackStart = 1
+): number {
+  let max = 0;
+  for (const ref of refs) {
+    if (!ref) continue;
+    const match = String(ref).match(/(\d+)\s*$/);
+    if (match) {
+      const value = parseInt(match[1], 10);
+      if (Number.isFinite(value) && value > max) max = value;
+    }
+  }
+  return max + 1 || fallbackStart;
 }
 
 export interface MultiTenantStore {
@@ -1070,7 +1126,9 @@ export function computeBigDataReport(org: OrganizationWorkspace): BigDataReport 
     lastAggregatedAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
     eventsProcessed24h: baseEvents,
     dataVolumeMb: Number((baseEvents * 0.018).toFixed(1)),
-    projectedCashflow90dMga: Math.round((monthlyPaid + receivedFundings - paidExpenses) * 3 + pipelineWeighted),
+    projectedCashflow90dMga: Math.round(
+      (monthlyPaid + receivedFundings - paidExpenses - monthlyPayroll) * 3 + pipelineWeighted
+    ),
     projectedPayroll90dMga: Math.round(monthlyPayroll * 3),
     anomalyAlerts: anomalies,
     pipelines: [
@@ -1134,36 +1192,30 @@ let memoryCache: MultiTenantStore | null = null;
 
 function ensureStoreLoaded(): MultiTenantStore {
   if (memoryCache) return memoryCache;
-  try {
-    if (fs.existsSync(STORE_PATH)) {
-      const raw = fs.readFileSync(STORE_PATH, 'utf-8');
-      const parsed = JSON.parse(raw) as Partial<MultiTenantStore>;
-      if (parsed && Array.isArray(parsed.organizations)) {
-        memoryCache = {
-          organizations: parsed.organizations,
-          sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-        };
-        return memoryCache;
-      }
+  if (fs.existsSync(STORE_PATH)) {
+    const raw = fs.readFileSync(STORE_PATH, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<MultiTenantStore>;
+    if (!parsed || !Array.isArray(parsed.organizations)) {
+      throw new Error(`Le fichier de données ${STORE_PATH} ne contient pas un espace valide.`);
     }
-  } catch (err) {
-    console.warn('Fallback to clean multi-tenant store:', err);
+    memoryCache = {
+      organizations: parsed.organizations,
+      sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+    };
+    return memoryCache;
   }
-  memoryCache = { organizations: buildInitialOrganizations(), sessions: [] };
-  persistStore(memoryCache);
-  return memoryCache;
+
+  const initialStore = { organizations: buildInitialOrganizations(), sessions: [] };
+  persistStore(initialStore);
+  return initialStore;
 }
 
 function persistStore(store: MultiTenantStore): void {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tempPath = `${STORE_PATH}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  fs.writeFileSync(tempPath, JSON.stringify(store, null, 2), 'utf-8');
+  fs.renameSync(tempPath, STORE_PATH);
   memoryCache = store;
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf-8');
-  } catch (err) {
-    console.warn('Could not persist multi-tenant store to disk:', err);
-  }
 }
 
 export function getStore(): MultiTenantStore {
@@ -1192,17 +1244,27 @@ export function updateOrganization(
   return target;
 }
 
-export function createSessionForMember(organizationId: string, memberId: string): string {
+export function createSessionForMember(
+  organizationId: string,
+  memberId: string,
+  clientType: 'web' | 'mobile' = 'web'
+): string {
   const store = ensureStoreLoaded();
   const nextStore = structuredClone(store);
   const token = crypto.randomBytes(32).toString('hex');
+  const now = new Date();
   nextStore.sessions.unshift({
     token,
     organizationId,
     memberId,
-    createdAt: new Date().toISOString(),
+    createdAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + SESSION_TTL_MS).toISOString(),
+    clientType,
   });
-  nextStore.sessions = nextStore.sessions.slice(0, 200);
+  // Prune only expired sessions instead of evicting the oldest active session across tenants.
+  nextStore.sessions = nextStore.sessions.filter(
+    (s) => !s.expiresAt || new Date(s.expiresAt).getTime() > now.getTime()
+  );
   persistStore(nextStore);
   return token;
 }
@@ -1216,6 +1278,10 @@ export function resolveSessionToken(token?: string | null): {
   const store = ensureStoreLoaded();
   const session = store.sessions.find((s) => s.token === token);
   if (!session) return null;
+  if (session.expiresAt && new Date(session.expiresAt).getTime() <= Date.now()) {
+    revokeSessionToken(token);
+    return null;
+  }
   const organization = store.organizations.find((o) => o.id === session.organizationId);
   if (!organization) return null;
   const member = organization.members.find((m) => m.id === session.memberId);
@@ -1233,7 +1299,8 @@ export function revokeSessionToken(token?: string | null): void {
 
 export function authenticateMemberByEmail(
   email: string,
-  password: string
+  password: string,
+  clientType: 'web' | 'mobile' = 'web'
 ): { organization: OrganizationWorkspace; member: OrgMemberRecord; token: string } | null {
   const normalized = email.trim().toLowerCase();
   if (!normalized || !password) return null;
@@ -1241,7 +1308,7 @@ export function authenticateMemberByEmail(
   for (const org of store.organizations) {
     const member = org.members.find((m) => m.email.trim().toLowerCase() === normalized);
     if (member && member.status !== 'suspended' && verifyPassword(password, member.passwordHash)) {
-      const token = createSessionForMember(org.id, member.id);
+      const token = createSessionForMember(org.id, member.id, clientType);
       return { organization: org, member, token };
     }
   }
@@ -1273,7 +1340,7 @@ export function createOrganizationWorkspace(input: {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '');
   const id = `org-${cleanSlug || 'entreprise'}-${Date.now().toString().slice(-4)}`;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = madagascarTodayISO();
   const normalizedEmail = input.ownerEmail.trim().toLowerCase();
 
   const selectedModules =
@@ -1353,7 +1420,7 @@ export function createOrganizationWorkspace(input: {
         serviceName: 'auth-service',
         action: 'Nouvel espace privé créé',
         resourceRef: `${input.companyName.trim()} (${input.structureType}) · ${selectedModules.length} modules`,
-        createdAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
+        createdAt: madagascarNowStamp(),
       },
     ],
     documents: [],
@@ -1365,12 +1432,14 @@ export function createOrganizationWorkspace(input: {
 
   newOrg.bigData = computeBigDataReport(newOrg);
   const token = crypto.randomBytes(32).toString('hex');
+  const sessionNow = new Date();
   nextStore.organizations.unshift(newOrg);
   nextStore.sessions.unshift({
     token,
     organizationId: newOrg.id,
     memberId: ownerMember.id,
-    createdAt: new Date().toISOString(),
+    createdAt: sessionNow.toISOString(),
+    expiresAt: new Date(sessionNow.getTime() + SESSION_TTL_MS).toISOString(),
   });
   persistStore(nextStore);
   return { organization: newOrg, member: ownerMember, token };
@@ -1380,13 +1449,12 @@ export function appendAuditLog(
   org: OrganizationWorkspace,
   entry: Omit<AuditLogRecord, 'id' | 'createdAt'>
 ): void {
-  const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
   org.auditLogs.unshift({
     id: `aud-${Date.now()}-${Math.floor(Math.random() * 999)}`,
-    createdAt: stamp,
+    createdAt: madagascarNowStamp(),
     ...entry,
   });
-  org.auditLogs = org.auditLogs.slice(0, 50);
+  org.auditLogs = org.auditLogs.slice(0, 500);
 }
 
 export const DEFAULT_ATTENDANCE_RULE: AttendanceRuleConfig = {

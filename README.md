@@ -1,43 +1,42 @@
-# MisainaHUB ERP
+# MisainaHUB
 
-Plateforme ERP tout-en-un pour les entreprises, ONG et associations de Madagascar (Paie CNaPS / OSTIE / FMFP / IRSA, facturation en Ariary, Mobile Money MVola / Orange Money / Airtel Money, comptabilité PCG 2005, achats, stocks multi-entrepôts, CRM, projets MEAL & Kanban, Big Data BI, signature de documents avec cachet en ligne et entraide).
+Plateforme ERP modulaire pour entreprises, ONG et associations à Madagascar. L’interface web expose les modules ERP selon les droits du compte : RH, ventes/CRM, stocks, projets/MEAL, finance, documents, entraide, Big Data et permissions.
 
-## Structure du projet (`frontend/` et `backend/`)
+L’application Expo est un espace compagnon **réservé aux comptes liés à un dossier employé**. Elle ne contient que les fonctions RH personnelles et Documents. Le gateway refuse les sessions mobiles sur les autres routes API et renvoie des données RH/documents limitées à l’employé ou à son rôle RH autorisé.
 
-```text
-MisainaHUB/
-├── docker-compose.yml              # Orchestration PostgreSQL 16 + Redis + 8 Microservices + Gateway + Frontend
-├── index.html                      # Point d'entrée HTML pointant vers frontend/src/main.tsx
-├── server.ts                       # Passerelle unifiée pour l'aperçu (port 3000)
-├── frontend/
-│   ├── Dockerfile                  # Build multi-stage React -> Nginx
-│   ├── start.sh                    # Script de démarrage Frontend (Nginx ou Vite)
-│   ├── nginx.conf                  # Reverse proxy /api/v1 -> api-gateway
-│   └── src/                        # Application React complète (App, main, styles, assets, composants)
-└── backend/
-    ├── Dockerfile                  # Image Node 22 Alpine dédiée au backend
-    ├── start.sh                    # Script de démarrage Backend (API Gateway ou microservice)
-    ├── database/
-    │   ├── schema.sql              # Schéma PostgreSQL 16 multi-schémas
-    │   └── seed.sql                # Base vierge sans données publiques
-    ├── gateway/
-    │   ├── router.ts               # API Gateway (/api/v1/*)
-    │   └── server.ts               # Serveur API Gateway autonome (sans Vite)
-    ├── services/                   # 8 microservices (auth, hr-payroll, sales-crm, inventory, finance-projects, bigdata-analytics, docs-signature, entraide)
-    └── shared/                     # Moteur fiscal Madagascar, config PostgreSQL & store persistant
-```
+## Architecture actuelle
 
-## Déploiement séparé Frontend / Backend
+- `frontend/` : interface React. `frontend/src/App.tsx` relie la page d’accueil, la connexion/création d’espace et l’ERP complet.
+- `mobile-expo/` : application React Native réservée aux employés liés à leur dossier RH.
+- `backend/gateway/` : monolithe modulaire qui exécute actuellement les routes métier.
+- `backend/shared/store.ts` : stockage JSON local du gateway, avec écriture atomique.
+- `backend/database/` et `backend/services/` : schémas PostgreSQL et conteneurs de services préparatoires ; ils ne sont pas encore la source de données du gateway.
+
+Le gateway doit fonctionner avec **une seule instance** : le stockage JSON local ne gère pas les écritures concurrentes entre plusieurs instances. Docker persiste le fichier dans le volume `misainahub_data`. Prévoir des sauvegardes de ce volume ; pour un déploiement multi-instance, migrer d’abord le stockage vers PostgreSQL.
+
+## Démarrage local
 
 ```bash
-# Backend autonome (API Gateway ou microservice spécifique)
-docker build -f backend/Dockerfile -t misainahub-backend .
-./backend/start.sh
+npm install
+npm run dev
+```
 
-# Frontend autonome (Nginx)
-docker build -f frontend/Dockerfile -t misainahub-frontend .
-./frontend/start.sh
+Le serveur unifié sert l’interface et l’API sur le port `3000`.
 
-# Stack complète PostgreSQL 16 + Microservices + Frontend
+## Démarrage Docker
+
+```bash
 docker compose up --build -d
 ```
+
+Le frontend est accessible sur le port `80` et le gateway sur le port `3000`. Les services PostgreSQL/Redis et les services métier séparés de Compose sont préparatoires ; les données ERP du gateway sont stockées dans `misainahub_data`.
+
+## Application mobile Expo
+
+```bash
+cd mobile-expo
+npm install
+npx expo start
+```
+
+L’URL de la passerelle doit être configurée dans l’écran de connexion. Il n’y a volontairement pas d’URL Cloud de développement définie par défaut.

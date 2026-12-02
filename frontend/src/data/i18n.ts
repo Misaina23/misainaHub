@@ -66,13 +66,13 @@ export function getLocalizedDomains(lang: AppLang): BusinessDomain[] {
     },
     'gouvernance-donnees': {
       name: 'Data Governance & Quality',
-      summary: '10-year statutory retention policies, personal data protection, and cross-service quality controls.',
-      modules: ['Retention policies', 'HR data encryption', 'NIF/SKU duplicate check', 'PostgreSQL WAL backups', 'Privacy compliance', 'Local exports'],
+      summary: 'HR access controls, business data consistency checks, and workspace action logging.',
+      modules: ['HR access controls', 'NIF/SKU duplicate check', 'Action audit trail', 'Local JSON storage', 'Organization-level isolation', 'Local exports'],
     },
     'admin-rbac': {
       name: 'Admin, RBAC & Audit Trail',
       summary: 'Granular role and action access control, secure sessions, and full audit logging on every mutation.',
-      modules: ['Role & permission matrix', 'Immutable audit trail', 'Brute-force lockout', 'Multi-tenant isolation', 'Microservice API keys', 'Docker & health logs'],
+      modules: ['Role & permission matrix', 'Timestamped audit logs', 'Expiring sessions', 'Multi-organization isolation', 'Resource/action checks', 'API health status'],
     },
   };
   return BUSINESS_DOMAINS.map((d) => {
@@ -91,7 +91,7 @@ export function getLocalizedTargetProfiles(lang: AppLang) {
     },
     {
       title: 'Structured SMEs',
-      description: 'Compliant CNaPS/OSTIE/IRSA payroll, HR, purchasing, and PCG 2005 accounting unified on PostgreSQL.',
+      description: 'CNaPS/OSTIE/IRSA payroll, HR, purchasing, and PCG 2005 accounting in one modular ERP.',
       scope: 'Payroll · HR · Purchasing · Accounting',
     },
     {
@@ -106,7 +106,7 @@ export function getLocalizedTargetProfiles(lang: AppLang) {
     },
     {
       title: 'Consultants & Firms',
-      description: 'Clients, billable engagements, signed official files, and Mobile Money collections on desktop or mobile.',
+      description: 'Clients, billable engagements, signed official files, and Mobile Money collections in the web interface.',
       scope: 'Clients · Documents · Invoicing',
     },
   ];
@@ -117,7 +117,7 @@ export function getLocalizedComparisonRows(lang: AppLang) {
   return [
     {
       without: 'Excel files emailed around with conflicting versions',
-      withMhub: 'Single PostgreSQL 16 database synced in real time across services',
+      withMhub: 'ERP modules brought together in one workspace',
     },
     {
       without: 'CNaPS, OSTIE, and IRSA tax brackets recalculated manually every month',
@@ -129,7 +129,7 @@ export function getLocalizedComparisonRows(lang: AppLang) {
     },
     {
       without: 'Leave and purchase approvals lost in paper trails or chats',
-      withMhub: 'Structured approval workflows with alerts and immutable audit logs',
+      withMhub: 'Structured approval workflows with alerts and timestamped audit logs',
     },
     {
       without: 'Everyone sees everything, or nobody has up-to-date numbers',
@@ -195,8 +195,8 @@ export function getLocalizedFaqItems(lang: AppLang) {
       a: 'MisainaHUB is a modular ERP platform unifying payroll, HR, Ariary invoicing, PCG 2005 accounting, purchasing, inventory, CRM, Big Data BI, e-signature, and mutual aid. CNaPS (1%/13%), OSTIE (1%/5%), FMFP (1%), progressive IRSA brackets, and Mobile Money payments are built in natively.',
     },
     {
-      q: 'How does the microservices architecture with PostgreSQL and Docker work?',
-      a: 'Each business domain runs as an isolated microservice (auth-service, hr-payroll-service, sales-crm-service, inventory-service, finance-projects-service, bigdata-analytics-service, docs-signature-service, entraide-service) backed by isolated PostgreSQL 16 schemas behind a single API Gateway.',
+      q: 'How does MisainaHUB’s modular architecture work?',
+      a: 'Business domains currently run in a modular monolith behind one gateway. The gateway stores data in a local JSON file, persisted with a Docker volume in Compose. PostgreSQL, Redis, and the separate service containers in the repository are not currently used by the gateway.',
     },
     {
       q: 'Which payment methods are supported for subscriptions and client invoices?',

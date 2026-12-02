@@ -198,6 +198,8 @@ services:
       PGPASSWORD: ${PGPASSWORD:-misainahub_secret_2026}
     ports:
       - "3000:3000"
+    volumes:
+      - misainahub_data:/app/.data
     depends_on:
       - auth-service
       - hr-payroll-service
@@ -225,6 +227,7 @@ services:
 volumes:
   pgdata:
   redisdata:
+  misainahub_data:
 
 networks:
   misainahub-mesh:
