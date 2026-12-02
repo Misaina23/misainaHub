@@ -57,7 +57,7 @@ export interface OrganizationDirectoryItem {
     | 'Indépendant';
   city: string;
   nif: string;
-  plan: 'gratuit' | 'pro' | 'premium';
+  plan: 'essentiel' | 'pro' | 'premium';
   enabledModules: ErpModuleKey[];
   membersCount: number;
   employeesCount: number;
@@ -375,7 +375,7 @@ export interface MobileNotificationItem {
   id: string;
   title: string;
   body: string;
-  category: 'conge' | 'badge' | 'document' | 'reunion' | 'rh' | 'client';
+  category: 'conge' | 'badge' | 'document' | 'reunion' | 'rh' | 'client' | 'platform';
   recipientMemberId?: string;
   recipientRoleIds?: string[];
   recipientName?: string;
@@ -872,7 +872,7 @@ export interface ErpStatePayload {
   city: string;
   nif: string;
   stat: string;
-  plan: 'gratuit' | 'pro' | 'premium';
+  plan: 'essentiel' | 'pro' | 'premium';
   trialDaysRemaining: number;
   isPlatformOrganization?: boolean;
   platformAdmin?: boolean;

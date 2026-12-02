@@ -32,7 +32,7 @@ interface LandingPageProps {
   onEnterErp: (initialModule?: string) => void;
   onOpenOrgPortal: (mode: 'login' | 'register') => void;
   onReplayIntro: () => void;
-  onSelectPlan: (plan: 'gratuit' | 'pro' | 'premium') => void;
+  onSelectPlan: (plan: 'essentiel' | 'pro' | 'premium') => void;
 }
 
 type PreviewTab = 'dashboard' | 'payroll' | 'mobile_money' | 'docker';
@@ -56,7 +56,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [previewTab, setPreviewTab] = useState<PreviewTab>('dashboard');
   const [domainSearch, setDomainSearch] = useState<string>('');
   const [selectedDomainId, setSelectedDomainId] = useState<string>(BUSINESS_DOMAINS[0].id);
-  const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [teamImgFailed, setTeamImgFailed] = useState(false);
@@ -200,9 +199,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#706052] dark:text-[#ada393]">
-                    <span>Essai Premium 7 jours offerts</span>
+                    <span>Forfaits mensuels, sans limite de membres</span>
                     <span aria-hidden="true">·</span>
-                    <span>MVola, Orange &amp; Airtel Money</span>
+                    <span>Paie, transport et Big Data BI</span>
                     <span aria-hidden="true">·</span>
                     <span>Sans carte bancaire</span>
                   </div>
@@ -421,17 +420,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
               </div>
               <div>
-                <div className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums">7 jours</div>
+                <div className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums">Illimités</div>
                 <div className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-                  De formule Premium offerts
+                  Membres sans plafond
                 </div>
               </div>
               <div>
                 <div className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums text-[#c2400c] dark:text-[#ef6c22]">
-                  0 Ar
+                  13
                 </div>
                 <div className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-                  Pour démarrer sans carte bancaire
+                  Domaines au choix sans supplément
                 </div>
               </div>
             </div>
@@ -695,45 +694,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
               <div className="max-w-2xl space-y-2">
                 <p className="text-sm font-semibold text-[#124c2a] dark:text-[#4da46b]">
-                  7 jours Premium offerts à l’inscription
+                  Membres illimités et domaines au choix
                 </p>
                 <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
                   Des formules simples en Ariary, sans engagement.
                 </h2>
                 <p className="text-sm text-[#706052] dark:text-[#ada393]">
-                  Paiement par MVola, Orange Money, Airtel Money, virement bancaire ou espèces.
+                  Paiement d’abonnement MVola en phase sandbox, avec vérification par le propriétaire.
                 </p>
-              </div>
-
-              <div className="inline-flex items-center gap-1 rounded-lg bg-[#f6f2e7] dark:bg-[#2a221d] p-1 self-start">
-                <button
-                  type="button"
-                  onClick={() => setBillingCycle('monthly')}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                    billingCycle === 'monthly'
-                      ? 'bg-white dark:bg-[#1e1712] text-[#24180f] dark:text-[#f6f2e7]'
-                      : 'text-[#706052] dark:text-[#ada393]'
-                  }`}
-                >
-                  Mensuel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBillingCycle('annual')}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                    billingCycle === 'annual'
-                      ? 'bg-white dark:bg-[#1e1712] text-[#24180f] dark:text-[#f6f2e7]'
-                      : 'text-[#706052] dark:text-[#ada393]'
-                  }`}
-                >
-                  Annuel (-20%)
-                </button>
               </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
               {PRICING_PLANS.map((plan) => {
-                const price = billingCycle === 'monthly' ? plan.monthlyMga : plan.annualMga;
                 return (
                   <div
                     key={plan.id}
@@ -747,13 +720,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       <div className="flex items-center justify-between">
                         <h3 className="font-display text-xl font-bold">{plan.name}</h3>
                         <span className="text-xs font-medium text-[#706052] dark:text-[#ada393]">
-                          {plan.limitLabel}
+                          {plan.serviceLevel}
                         </span>
                       </div>
                       <p className="text-sm text-[#706052] dark:text-[#ada393]">{plan.audience}</p>
                       <div className="pt-2">
                         <span className="font-display text-3xl font-extrabold tabular-nums">
-                          {formatMga(price)}
+                          {formatMga(plan.monthlyMga)}
                         </span>
                         <span className="text-xs text-[#706052] dark:text-[#ada393]"> / mois</span>
                       </div>
@@ -770,12 +743,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        if (isAuthenticated) {
-                          onSelectPlan(plan.id);
-                          onEnterErp('dashboard');
-                        } else {
-                          onOpenOrgPortal('register');
-                        }
+                        if (isAuthenticated) onEnterErp('dashboard');
+                        else onSelectPlan(plan.id);
                       }}
                       className={`w-full rounded-lg py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
                         plan.highlighted
@@ -783,7 +752,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           : 'border border-[#e9e2d4] dark:border-white/15 hover:bg-[#f6f2e7] dark:hover:bg-[#2a221d]'
                       }`}
                     >
-                      {plan.cta}
+                      {isAuthenticated ? 'Accéder à mon espace' : plan.cta}
                     </button>
                   </div>
                 );

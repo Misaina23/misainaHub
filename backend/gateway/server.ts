@@ -1,7 +1,10 @@
 import 'dotenv/config';
 import express from 'express';
 import { apiGatewayRouter } from './router.ts';
-import { ensurePlatformOrganization } from '../shared/store.ts';
+import {
+  ensurePlatformOrganization,
+  processPlatformSubscriptionReminders,
+} from '../shared/store.ts';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -26,6 +29,18 @@ app.use((req, res, next) => {
 });
 
 ensurePlatformOrganization();
+processPlatformSubscriptionReminders();
+const subscriptionReminderTimer = setInterval(() => {
+  try {
+    processPlatformSubscriptionReminders();
+  } catch (error) {
+    console.error(
+      '[Platform subscriptions] Reminder processing failed:',
+      error instanceof Error ? error.message : 'Erreur inconnue.'
+    );
+  }
+}, 24 * 60 * 60 * 1000);
+subscriptionReminderTimer.unref();
 app.use('/api/v1', apiGatewayRouter);
 
 app.get('/health', (_req, res) => {

@@ -1,6 +1,11 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import {
+  getPlatformPlan,
+  isPlatformPlanId,
+  type PlatformPlanId,
+} from '../../shared/platformPlans.ts';
 
 export type ErpModuleKey =
   | 'hr'
@@ -205,7 +210,7 @@ export interface MobileNotificationRecord {
   id: string;
   title: string;
   body: string;
-  category: 'conge' | 'badge' | 'document' | 'reunion' | 'rh' | 'client';
+  category: 'conge' | 'badge' | 'document' | 'reunion' | 'rh' | 'client' | 'platform';
   recipientMemberId?: string;
   recipientRoleIds?: string[];
   recipientName?: string;
@@ -818,7 +823,7 @@ export interface OrganizationWorkspace {
   city: string;
   nif: string;
   stat: string;
-  plan: 'gratuit' | 'pro' | 'premium';
+  plan: PlatformPlanId;
   trialDaysRemaining: number;
   isPlatformOrganization?: boolean;
   platformStatus?: 'pending' | 'active' | 'suspended' | 'rejected' | 'archived';
@@ -826,7 +831,11 @@ export interface OrganizationWorkspace {
   platformSubscriptionAmountMga?: number;
   platformSubscriptionExpiresAt?: string;
   platformPaymentReference?: string;
+  platformMvolaStatus?: string;
+  platformPaymentPhone?: string;
+  platformPaymentCorrelationId?: string;
   platformAdminNote?: string;
+  platformLastExpiryNotificationMonth?: string;
   ownerEmail: string;
   createdAt: string;
   enabledModules: ErpModuleKey[];
@@ -1273,10 +1282,31 @@ function ensureStoreLoaded(): MultiTenantStore {
     if (!parsed || !Array.isArray(parsed.organizations)) {
       throw new Error(`Le fichier de données ${STORE_PATH} ne contient pas un espace valide.`);
     }
+    let migratedLegacySubscription = false;
+    const organizations = parsed.organizations.map((org) => {
+      const hadFreePlan = (org as { plan?: unknown }).plan === 'gratuit';
+      const hadTrial = !org.isPlatformOrganization && org.platformSubscriptionStatus === 'trial';
+      const currentPlan = hadFreePlan ? 'essentiel' : org.plan;
+      const missingPrice =
+        !org.isPlatformOrganization &&
+        (!Number.isFinite(org.platformSubscriptionAmountMga) ||
+          (org.platformSubscriptionAmountMga || 0) <= 0);
+      const needsPrice = missingPrice && isPlatformPlanId(currentPlan);
+      if (!hadFreePlan && !hadTrial && !needsPrice) return org;
+      migratedLegacySubscription = true;
+      return {
+        ...org,
+        ...(hadFreePlan ? { plan: 'essentiel' as const } : {}),
+        ...(needsPrice ? { platformSubscriptionAmountMga: getPlatformPlan(currentPlan).monthlyMga } : {}),
+        ...(hadTrial ? { platformSubscriptionStatus: 'pending' as const } : {}),
+        trialDaysRemaining: org.isPlatformOrganization ? org.trialDaysRemaining : 0,
+      };
+    });
     memoryCache = {
-      organizations: parsed.organizations,
+      organizations,
       sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
     };
+    if (migratedLegacySubscription) persistStore(memoryCache);
     return memoryCache;
   }
 
@@ -1446,6 +1476,11 @@ export function createOrganizationWorkspace(input: {
   nif?: string;
   enabledModules?: ErpModuleKey[];
   isPlatformOrganization?: boolean;
+  plan?: PlatformPlanId;
+  paymentPhone?: string;
+  paymentReference?: string;
+  paymentStatus?: string;
+  paymentCorrelationId?: string;
 }): { organization: OrganizationWorkspace; member: OrgMemberRecord } {
   const store = ensureStoreLoaded();
   const nextStore = structuredClone(store);
@@ -1481,11 +1516,16 @@ export function createOrganizationWorkspace(input: {
     city: input.city.trim() || 'Antananarivo',
     nif: input.nif?.trim() || '',
     stat: '',
-    plan: 'premium',
-    trialDaysRemaining: 7,
+    plan: input.plan || 'premium',
+    trialDaysRemaining: 0,
     isPlatformOrganization: input.isPlatformOrganization || undefined,
     platformStatus: input.isPlatformOrganization ? 'active' : 'pending',
     platformSubscriptionStatus: input.isPlatformOrganization ? 'trial' : 'pending',
+    platformSubscriptionAmountMga: input.plan ? getPlatformPlan(input.plan).monthlyMga : undefined,
+    platformPaymentReference: input.paymentReference,
+    platformMvolaStatus: input.paymentStatus,
+    platformPaymentPhone: input.paymentPhone,
+    platformPaymentCorrelationId: input.paymentCorrelationId,
     ownerEmail: normalizedEmail,
     createdAt: today,
     enabledModules: selectedModules,
@@ -1675,6 +1715,55 @@ export function appendNotification(
     ...entry,
   });
   org.notifications = org.notifications!.slice(0, 120);
+}
+
+export function processPlatformSubscriptionReminders(): void {
+  const store = ensureStoreLoaded();
+  const platformOrg = store.organizations.find((org) => org.isPlatformOrganization);
+  const owner = platformOrg?.members.find(
+    (member) =>
+      member.roleId === 'role-owner' &&
+      member.email.trim().toLowerCase() === platformOrg.ownerEmail.trim().toLowerCase()
+  );
+  if (!platformOrg || !owner) return;
+
+  const currentDate = madagascarTodayISO();
+  const month = currentDate.slice(0, 7);
+  if (platformOrg.platformLastExpiryNotificationMonth === month) return;
+
+  const horizon = new Date(`${currentDate}T00:00:00Z`);
+  horizon.setUTCDate(horizon.getUTCDate() + 30);
+  const horizonDate = horizon.toISOString().slice(0, 10);
+  const dueOrganizations = store.organizations.filter((org) => {
+    if (org.isPlatformOrganization || org.platformStatus !== 'active') return false;
+    const expiry = org.platformSubscriptionExpiresAt?.slice(0, 10);
+    return Boolean(expiry && expiry <= horizonDate);
+  });
+  if (dueOrganizations.length === 0) return;
+
+  const nextStore = structuredClone(store);
+  const nextPlatformOrg = nextStore.organizations.find((org) => org.id === platformOrg.id);
+  if (!nextPlatformOrg) throw new Error('Espace propriétaire MisainaHUB introuvable.');
+  const nextOwner = nextPlatformOrg.members.find((member) => member.id === owner.id);
+  if (!nextOwner) throw new Error('Compte propriétaire MisainaHUB introuvable.');
+
+  const listedOrganizations = dueOrganizations
+    .slice(0, 20)
+    .map((org) => `${org.name} (${org.platformSubscriptionExpiresAt?.slice(0, 10)})`);
+  const remainingCount = dueOrganizations.length - listedOrganizations.length;
+  const details = remainingCount > 0
+    ? `${listedOrganizations.join(' · ')} · et ${remainingCount} autre(s)`
+    : listedOrganizations.join(' · ');
+  appendNotification(nextPlatformOrg, {
+    title: `Échéances d’abonnement · ${month}`,
+    body: `${dueOrganizations.length} organisation(s) arrivent à échéance dans les 30 jours ou sont échues : ${details}`,
+    category: 'platform',
+    recipientMemberId: nextOwner.id,
+    actionTarget: 'platform-admin',
+    resourceRef: month,
+  });
+  nextPlatformOrg.platformLastExpiryNotificationMonth = month;
+  persistStore(nextStore);
 }
 
 export function computeDailyQrSignature(orgId: string, identifier: string, dateStr: string): string {

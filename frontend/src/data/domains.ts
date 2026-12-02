@@ -1,3 +1,5 @@
+import { PLATFORM_PLANS } from '../../../shared/platformPlans.ts';
+
 export interface BusinessDomain {
   id: string;
   number: string;
@@ -179,56 +181,7 @@ export const COMPARISON_ROWS = [
   },
 ];
 
-export const PRICING_PLANS = [
-  {
-    id: 'gratuit' as const,
-    name: 'Gratuit',
-    audience: 'Pour démarrer : ventes, équipe et projets de base',
-    monthlyMga: 0,
-    annualMga: 0,
-    limitLabel: 'Jusqu’à 3 membres',
-    highlighted: false,
-    cta: 'Commencer gratuitement',
-    features: [
-      'Clients, devis et facturation Ariary',
-      'RH de base : employés, congés, pointage',
-      'Projets Kanban et suivi des tâches',
-      'Encaissements MVola, Orange & Airtel Money',
-    ],
-  },
-  {
-    id: 'pro' as const,
-    name: 'Pro',
-    audience: 'Pour les équipes : achats, comptabilité, paie et CRM',
-    monthlyMga: 49_000,
-    annualMga: 39_200,
-    limitLabel: 'Jusqu’à 25 membres',
-    highlighted: true,
-    cta: 'Essayer 7 jours gratuits',
-    features: [
-      'Tout le plan Gratuit inclus',
-      'Paie malgache complète (CNaPS, OSTIE, IRSA)',
-      'Achats, fournisseurs et stocks multi-entrepôts',
-      'Comptabilité PCG 2005 et rapprochement bancaire',
-    ],
-  },
-  {
-    id: 'premium' as const,
-    name: 'Premium',
-    audience: 'Pour les structures établies : juridique, qualité et BI',
-    monthlyMga: 129_000,
-    annualMga: 103_200,
-    limitLabel: 'Membres illimités',
-    highlighted: false,
-    cta: 'Activer l’essai Premium',
-    features: [
-      'Tout le plan Pro inclus',
-      'Département juridique, contrats et conformité',
-      'Gouvernance des données et audit étendu',
-      'Aide à la décision, prévisions et Docker privé',
-    ],
-  },
-];
+export const PRICING_PLANS = PLATFORM_PLANS;
 
 export const FAQ_ITEMS = [
   {
@@ -241,7 +194,7 @@ export const FAQ_ITEMS = [
   },
   {
     q: 'Quels moyens de paiement sont acceptés pour l’abonnement et les factures clients ?',
-    a: 'Vous pouvez régler et encaisser par MVola, Orange Money, Airtel Money, virement bancaire local ou espèces. Aucune carte bancaire internationale n’est requise pour démarrer l’essai Premium de 7 jours.',
+    a: 'Le paiement d’abonnement est actuellement en phase d’intégration MVola sandbox et reste en attente de vérification par le propriétaire MisainaHUB. Les autres moyens de paiement peuvent être utilisés pour les opérations de facturation de votre organisation.',
   },
   {
     q: 'Comment mes données RH et financières sont-elles sécurisées ?',

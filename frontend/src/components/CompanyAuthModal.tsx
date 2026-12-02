@@ -7,10 +7,18 @@ import {
   type StructureType,
 } from '../data/modules';
 import type { ErpModuleKey } from '../types/erp';
+import {
+  getPlatformPlan,
+  isModuleAvailableForPlan,
+  PLATFORM_PLANS,
+  type PlatformPlanId,
+} from '../../../shared/platformPlans.ts';
+import { formatMga } from '../utils/madagascarTax';
 
 interface CompanyAuthModalProps {
   open: boolean;
   initialMode: 'login' | 'register';
+  initialPlan: PlatformPlanId;
   authError?: string | null;
   authNotice?: string | null;
   onClearError?: () => void;
@@ -25,6 +33,7 @@ interface CompanyAuthModalProps {
     city: string;
     nif?: string;
     enabledModules: ErpModuleKey[];
+    plan: PlatformPlanId;
   }) => Promise<void>;
 }
 
@@ -41,6 +50,7 @@ const STRUCTURE_TYPES: StructureType[] = [
 export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
   open,
   initialMode,
+  initialPlan,
   authError,
   authNotice,
   onClearError,
@@ -63,6 +73,7 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
   const [structureType, setStructureType] = useState<StructureType>('PME');
   const [city, setCity] = useState('Antananarivo');
   const [nif, setNif] = useState('');
+  const [selectedPlan, setSelectedPlan] = useState<PlatformPlanId>(initialPlan);
   const [email, setEmail] = useState('');
   const [ownerPassword, setOwnerPassword] = useState('');
   const [showRegisterPassword, setShowRegisterPassword] = useState(false);
@@ -72,8 +83,12 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
 
   useEffect(() => {
     setMode(initialMode);
+    setSelectedPlan(initialPlan);
+    setSelectedModules((current) =>
+      current.filter((moduleKey) => isModuleAvailableForPlan(initialPlan, moduleKey))
+    );
     onClearError?.();
-  }, [initialMode, open, onClearError]);
+  }, [initialMode, initialPlan, open, onClearError]);
 
   if (!open) return null;
 
@@ -84,10 +99,22 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
 
   const handleStructureChange = (nextType: StructureType) => {
     setStructureType(nextType);
-    setSelectedModules(DEFAULT_MODULES_FOR_STRUCTURE[nextType]);
+    setSelectedModules(
+      DEFAULT_MODULES_FOR_STRUCTURE[nextType].filter((moduleKey) =>
+        isModuleAvailableForPlan(selectedPlan, moduleKey)
+      )
+    );
+  };
+
+  const handlePlanChange = (nextPlan: PlatformPlanId) => {
+    setSelectedPlan(nextPlan);
+    setSelectedModules((current) =>
+      current.filter((moduleKey) => isModuleAvailableForPlan(nextPlan, moduleKey))
+    );
   };
 
   const toggleModule = (key: ErpModuleKey) => {
+    if (!isModuleAvailableForPlan(selectedPlan, key)) return;
     setSelectedModules((prev) =>
       prev.includes(key) ? prev.filter((m) => m !== key) : [...prev, key]
     );
@@ -109,7 +136,12 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!companyName.trim() || !firstName.trim() || !email.trim() || ownerPassword.length < 6) return;
+    if (
+      !companyName.trim() ||
+      !firstName.trim() ||
+      !email.trim() ||
+      ownerPassword.length < 6
+    ) return;
     setSubmitting(true);
     try {
       await onCreateWorkspace({
@@ -121,6 +153,7 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
         city: city.trim() || 'Antananarivo',
         nif: nif.trim(),
         enabledModules: selectedModules,
+        plan: selectedPlan,
       });
     } finally {
       setSubmitting(false);
@@ -344,6 +377,44 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
                 </div>
               </div>
 
+              <fieldset className="sm:col-span-2 space-y-1.5">
+                <legend className="block text-xs font-semibold mb-1">Forfait mensuel</legend>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {PLATFORM_PLANS.map((plan) => {
+                    const checked = selectedPlan === plan.id;
+                    return (
+                      <label
+                        key={plan.id}
+                        className={`rounded-lg border p-3 cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-[#c2400c] dark:focus-within:ring-[#ef6c22] ${
+                          checked
+                            ? 'border-[#c2400c] bg-[#fff1e8] dark:border-[#ef6c22] dark:bg-[#351d13]'
+                            : 'border-[#e9e2d4] bg-white dark:border-white/15 dark:bg-[#1e1712]'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="registration-plan"
+                          value={plan.id}
+                          checked={checked}
+                          onChange={() => handlePlanChange(plan.id)}
+                          className="sr-only"
+                        />
+                        <span className="block text-sm font-bold">{plan.name}</span>
+                        <span className="mt-1 block font-mono text-sm font-semibold text-[#c2400c] dark:text-[#ef6c22]">
+                          {formatMga(plan.monthlyMga)} / mois
+                        </span>
+                        <span className="mt-1 block text-[11px] leading-snug text-[#706052] dark:text-[#ada393]">
+                          {plan.serviceLevel}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-[#706052] dark:text-[#ada393]">
+                  Documents et Big Data BI sont inclus à partir du forfait Pro.
+                </p>
+              </fieldset>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium mb-1">
@@ -437,7 +508,10 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
               <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold">
-                    Modules à activer dans votre menu ({selectedModules.length}/{SELECTABLE_ERP_MODULES.length})
+                    Modules à activer dans votre menu ({selectedModules.length}/
+                    {SELECTABLE_ERP_MODULES.filter((module) =>
+                      isModuleAvailableForPlan(selectedPlan, module.key)
+                    ).length})
                   </span>
                   <span className="text-[11px] text-[#706052] dark:text-[#ada393]">
                     Pré-sélection selon {structureType}
@@ -446,10 +520,13 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {SELECTABLE_ERP_MODULES.map((mod) => {
                     const checked = selectedModules.includes(mod.key);
+                    const availableOnPlan = isModuleAvailableForPlan(selectedPlan, mod.key);
                     return (
                       <label
                         key={mod.key}
-                        className={`flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer transition-colors ${
+                        className={`flex items-start gap-2.5 rounded-lg border p-3 transition-colors ${
+                          availableOnPlan ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+                        } ${
                           checked
                             ? 'border-[#c2400c] dark:border-[#ef6c22] bg-white dark:bg-[#1e1712]'
                             : 'border-[#e9e2d4] dark:border-white/10 bg-white/40 dark:bg-[#1e1712]/40 opacity-75'
@@ -458,6 +535,7 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
                         <input
                           type="checkbox"
                           checked={checked}
+                          disabled={!availableOnPlan}
                           onChange={() => toggleModule(mod.key)}
                           className="mt-0.5 h-4 w-4 accent-[#c2400c] shrink-0"
                         />
@@ -466,6 +544,11 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
                           <div className="text-[11px] text-[#706052] dark:text-[#ada393] leading-snug">
                             {mod.description}
                           </div>
+                          {!availableOnPlan && (
+                            <div className="mt-1 text-[10px] font-semibold text-[#c2400c] dark:text-[#ef6c22]">
+                              Inclus dans Pro et Premium
+                            </div>
+                          )}
                         </div>
                       </label>
                     );
@@ -479,10 +562,14 @@ export const CompanyAuthModal: React.FC<CompanyAuthModalProps> = ({
                 className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#c2400c] py-3 text-sm font-semibold text-white hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-60"
               >
                 {submitting
-                  ? 'Création de l’espace sur mesure...'
-                  : `Créer l’espace (${selectedModules.length} modules actifs)`}
+                  ? 'Initialisation du paiement MVola...'
+                  : `Payer ${formatMga(getPlatformPlan(selectedPlan).monthlyMga)} et envoyer la demande`}
                 <ArrowRight className="w-4 h-4" />
               </button>
+              <p className="text-[11px] text-center text-[#706052] dark:text-[#ada393]">
+                Le paiement sandbox reste en attente de vérification par le propriétaire MisainaHUB.
+                Les membres sont illimités et les domaines sélectionnés ne sont pas facturés en supplément.
+              </p>
             </form>
           )}
         </div>

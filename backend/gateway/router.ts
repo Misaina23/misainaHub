@@ -1,5 +1,16 @@
 import express from 'express';
+import {
+  getPlatformPlan,
+  isModuleAvailableForPlan,
+  isPlatformPlanId,
+} from '../../shared/platformPlans.ts';
 import { calculateMadagascarPayroll } from '../shared/taxEngine.ts';
+import {
+  getSandboxPaymentDetails,
+  initiateSandboxPayment,
+  isVerifiedSandboxPayment,
+  MVOLA_SANDBOX_PAYER_MSISDN,
+} from '../shared/mvola.ts';
 import {
   ALL_ERP_MODULES,
   appendAuditLog,
@@ -14,6 +25,7 @@ import {
   type ClientPaymentSubmissionRecord,
   type ClientServiceRequestRecord,
   DEFAULT_ATTENDANCE_RULE,
+  DEFAULT_MODULES_BY_STRUCTURE,
   type EmployeeRecord,
   ensureHrCollections,
   type ErpModuleKey,
@@ -35,6 +47,7 @@ import {
   type MealActivityReportRecord,
   madagascarNowStamp,
   madagascarTodayISO,
+  processPlatformSubscriptionReminders,
   nextSequenceFromRefs,
   type OrganizationWorkspace,
   type OrgMemberRecord,
@@ -56,6 +69,7 @@ import {
 
 export const apiGatewayRouter = express.Router();
 apiGatewayRouter.use(express.json({ limit: '15mb' }));
+const platformRegistrationsInProgress = new Set<string>();
 
 function extractBearerToken(req: express.Request): string | null {
   const auth = req.header('authorization') || '';
@@ -107,6 +121,17 @@ function resolveAuthenticatedContext(
     });
     return null;
   }
+  const restrictedModule = req.path.startsWith('/documents')
+    ? 'documents'
+    : req.path.startsWith('/bigdata')
+      ? 'bigdata'
+      : undefined;
+  if (restrictedModule && !isModuleAvailableForPlan(organization.plan, restrictedModule)) {
+    res.status(403).json({
+      error: `Le module ${restrictedModule === 'bigdata' ? 'Big Data BI' : 'Documents'} est disponible à partir du forfait Pro.`,
+    });
+    return null;
+  }
   return { org: organization, realMember: member, effectiveMember: member, session };
 }
 
@@ -139,10 +164,60 @@ function platformOrganizationSummary(org: OrganizationWorkspace) {
     subscriptionAmountMga: org.platformSubscriptionAmountMga || 0,
     subscriptionExpiresAt: org.platformSubscriptionExpiresAt || '',
     paymentReference: org.platformPaymentReference || '',
+    paymentPhone: org.platformPaymentPhone || '',
+    mvolaStatus: org.platformMvolaStatus || '',
+    paymentCorrelationId: org.platformPaymentCorrelationId || '',
     adminNote: org.platformAdminNote || '',
     enabledModules: org.enabledModules,
     memberCount: org.members.length,
   };
+}
+
+function addOneMonthToIsoDate(value: string): string {
+  const [yearText, monthText, dayText] = value.slice(0, 10).split('-');
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  if (!year || month < 1 || month > 12 || day < 1 || day > 31) {
+    throw new Error('Date de souscription invalide.');
+  }
+  const firstOfNextMonth = new Date(Date.UTC(year, month, 1));
+  const lastDayOfNextMonth = new Date(
+    Date.UTC(firstOfNextMonth.getUTCFullYear(), firstOfNextMonth.getUTCMonth() + 1, 0)
+  ).getUTCDate();
+  firstOfNextMonth.setUTCDate(Math.min(day, lastDayOfNextMonth));
+  return firstOfNextMonth.toISOString().slice(0, 10);
+}
+
+function markPlatformPaymentPaid(org: OrganizationWorkspace): OrganizationWorkspace {
+  return updatePlatformOrganization(org.id, (target) => {
+    if (target.platformSubscriptionStatus === 'paid') return;
+    const today = madagascarTodayISO();
+    const currentExpiry = target.platformSubscriptionExpiresAt?.slice(0, 10);
+    const baseDate = currentExpiry && currentExpiry > today ? currentExpiry : today;
+    target.platformSubscriptionStatus = 'paid';
+    target.platformSubscriptionExpiresAt = addOneMonthToIsoDate(baseDate);
+    target.platformMvolaStatus = 'completed';
+  });
+}
+
+async function verifyPlatformMvolaPayment(org: OrganizationWorkspace) {
+  if (
+    !org.platformPaymentCorrelationId ||
+    !org.platformPaymentReference ||
+    !org.platformPaymentPhone ||
+    !org.platformSubscriptionAmountMga
+  ) {
+    throw new Error('Références de paiement MVola incomplètes pour cette organisation.');
+  }
+  const payment = await getSandboxPaymentDetails(org.platformPaymentCorrelationId);
+  const verified = isVerifiedSandboxPayment(payment, {
+    amountMga: org.platformSubscriptionAmountMga,
+    reference: org.platformPaymentReference,
+    serverCorrelationId: org.platformPaymentCorrelationId,
+    payerPhone: org.platformPaymentPhone,
+  });
+  return { payment, verified };
 }
 
 function isMobileRouteAllowed(req: express.Request, roleId: string): boolean {
@@ -304,6 +379,16 @@ function checkAccess(
   const actorName = effectiveMember.fullName || 'Administrateur';
   const actorRole = role?.name || 'Administrateur';
 
+  if (requiredModule && !isModuleAvailableForPlan(org.plan, requiredModule)) {
+    return {
+      allowed: false,
+      statusCode: 403,
+      error: `Le module ${requiredModule === 'bigdata' ? 'Big Data BI' : 'Documents'} est disponible à partir du forfait Pro.`,
+      actorName,
+      actorRole,
+    };
+  }
+
   if (requiredModule && !org.enabledModules.includes(requiredModule)) {
     return {
       allowed: false,
@@ -341,9 +426,17 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
   }));
 
   const safeMembers = org.members.map(({ passwordHash: _pw, ...safeMember }) => safeMember);
+  const documentsAvailable = isModuleAvailableForPlan(org.plan, 'documents');
+  const bigDataAvailable = isModuleAvailableForPlan(org.plan, 'bigdata');
 
   const state = {
     ...org,
+    enabledModules: org.enabledModules.filter((moduleKey) =>
+      isModuleAvailableForPlan(org.plan, moduleKey)
+    ),
+    documents: documentsAvailable ? org.documents : [],
+    bigData: bigDataAvailable ? org.bigData : {},
+    bigDataDatasets: bigDataAvailable ? org.bigDataDatasets || [] : [],
     platformAdmin: Boolean(
       org.isPlatformOrganization &&
       viewer?.roleId === 'role-owner' &&
@@ -369,7 +462,6 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
     fundingSources: org.fundingSources || [],
     financeExpenses: org.financeExpenses || [],
     quotes: org.quotes || [],
-    bigDataDatasets: org.bigDataDatasets || [],
     members: safeMembers,
     payrollByEmployee,
   };
@@ -781,13 +873,57 @@ apiGatewayRouter.get('/health', (_req, res) => {
 });
 
 // 2. Authentication (Login, Session Check, Logout) & Private Organization Registration
+apiGatewayRouter.post('/platform/mvola/callback', async (req, res) => {
+  const serverCorrelationId =
+    isRecord(req.body) && typeof req.body.serverCorrelationId === 'string'
+      ? req.body.serverCorrelationId
+      : '';
+  if (!serverCorrelationId) {
+    return res.status(400).json({ error: 'Référence de suivi MVola manquante.' });
+  }
+  const org = getStore().organizations.find(
+    (candidate) =>
+      !candidate.isPlatformOrganization &&
+      candidate.platformPaymentCorrelationId === serverCorrelationId
+  );
+  if (!org) return res.status(404).json({ error: 'Transaction MVola inconnue.' });
+
+  try {
+    const { payment, verified } = await verifyPlatformMvolaPayment(org);
+    if (verified) {
+      markPlatformPaymentPaid(org);
+      return res.json({ received: true, status: 'paid' });
+    }
+    updatePlatformOrganization(org.id, (target) => {
+      target.platformMvolaStatus = payment.status;
+    });
+    return res.status(202).json({ received: true, status: payment.status });
+  } catch (error) {
+    console.error(
+      '[MVola sandbox] Callback verification failed:',
+      error instanceof Error ? error.message : 'Erreur inconnue.'
+    );
+    return res.status(502).json({ error: 'Vérification du paiement MVola indisponible.' });
+  }
+});
+
 apiGatewayRouter.get('/platform/organizations', (req, res) => {
   const ctx = resolvePlatformAdmin(req, res);
   if (!ctx) return;
+  processPlatformSubscriptionReminders();
   const store = getStore();
+  const today = madagascarTodayISO();
+  const horizon = new Date(`${today}T00:00:00Z`);
+  horizon.setUTCDate(horizon.getUTCDate() + 30);
+  const horizonDate = horizon.toISOString().slice(0, 10);
+  const organizations = store.organizations.filter((org) => !org.isPlatformOrganization);
   res.json({
-    organizations: store.organizations
-      .filter((org) => !org.isPlatformOrganization)
+    organizations: organizations.map(platformOrganizationSummary),
+    subscriptionAlerts: organizations
+      .filter((org) => {
+        const expiry = org.platformSubscriptionExpiresAt?.slice(0, 10);
+        return org.platformStatus === 'active' && Boolean(expiry && expiry <= horizonDate);
+      })
       .map(platformOrganizationSummary),
   });
 });
@@ -800,14 +936,22 @@ apiGatewayRouter.patch('/platform/organizations/:id', (req, res) => {
   );
   if (!org) return res.status(404).json({ error: 'Organisation introuvable.' });
 
-  const { status, plan, subscriptionStatus, subscriptionAmountMga, subscriptionExpiresAt, paymentReference, adminNote, enabledModules } =
-    req.body ?? {};
+  const {
+    status,
+    plan,
+    subscriptionStatus,
+    subscriptionAmountMga,
+    subscriptionExpiresAt,
+    paymentReference,
+    adminNote,
+    enabledModules,
+  } = req.body ?? {};
   const validStatuses = ['pending', 'active', 'suspended', 'rejected', 'archived'];
   const validSubscriptionStatuses = ['trial', 'pending', 'paid', 'overdue'];
   if (status !== undefined && !validStatuses.includes(status)) {
     return res.status(400).json({ error: 'Statut d’organisation invalide.' });
   }
-  if (plan !== undefined && !['gratuit', 'pro', 'premium'].includes(plan)) {
+  if (plan !== undefined && !isPlatformPlanId(plan)) {
     return res.status(400).json({ error: 'Offre de plateforme invalide.' });
   }
   if (subscriptionStatus !== undefined && !validSubscriptionStatuses.includes(subscriptionStatus)) {
@@ -815,7 +959,7 @@ apiGatewayRouter.patch('/platform/organizations/:id', (req, res) => {
   }
   if (
     subscriptionAmountMga !== undefined &&
-    (typeof subscriptionAmountMga !== 'number' || !Number.isFinite(subscriptionAmountMga) || subscriptionAmountMga < 0)
+    (typeof subscriptionAmountMga !== 'number' || !Number.isFinite(subscriptionAmountMga) || subscriptionAmountMga < 1)
   ) {
     return res.status(400).json({ error: 'Montant de l’offre invalide.' });
   }
@@ -838,8 +982,21 @@ apiGatewayRouter.patch('/platform/organizations/:id', (req, res) => {
 
   const updated = updatePlatformOrganization(org.id, (target) => {
     if (status !== undefined) target.platformStatus = status;
-    if (plan !== undefined) target.plan = plan;
-    if (subscriptionStatus !== undefined) target.platformSubscriptionStatus = subscriptionStatus;
+    if (plan !== undefined) {
+      target.plan = plan;
+      if (subscriptionAmountMga === undefined) {
+        target.platformSubscriptionAmountMga = getPlatformPlan(plan).monthlyMga;
+      }
+    }
+    if (subscriptionStatus !== undefined) {
+      if (subscriptionStatus === 'paid' && target.platformSubscriptionStatus !== 'paid' && subscriptionExpiresAt === undefined) {
+        const today = madagascarTodayISO();
+        const currentExpiry = target.platformSubscriptionExpiresAt?.slice(0, 10);
+        const baseDate = currentExpiry && currentExpiry > today ? currentExpiry : today;
+        target.platformSubscriptionExpiresAt = addOneMonthToIsoDate(baseDate);
+      }
+      target.platformSubscriptionStatus = subscriptionStatus;
+    }
     if (subscriptionAmountMga !== undefined) target.platformSubscriptionAmountMga = subscriptionAmountMga;
     if (subscriptionExpiresAt !== undefined) target.platformSubscriptionExpiresAt = subscriptionExpiresAt.trim();
     if (paymentReference !== undefined) target.platformPaymentReference = paymentReference.trim();
@@ -847,6 +1004,35 @@ apiGatewayRouter.patch('/platform/organizations/:id', (req, res) => {
     if (enabledModules !== undefined) target.enabledModules = [...new Set(enabledModules as ErpModuleKey[])];
   });
   res.json({ organization: platformOrganizationSummary(updated) });
+});
+
+apiGatewayRouter.post('/platform/organizations/:id/mvola-check', async (req, res) => {
+  const ctx = resolvePlatformAdmin(req, res);
+  if (!ctx) return;
+  const org = getStore().organizations.find(
+    (candidate) => candidate.id === req.params.id && !candidate.isPlatformOrganization
+  );
+  if (!org) return res.status(404).json({ error: 'Organisation introuvable.' });
+
+  try {
+    const { payment, verified } = await verifyPlatformMvolaPayment(org);
+    if (!verified) {
+      updatePlatformOrganization(org.id, (target) => {
+        target.platformMvolaStatus = payment.status;
+      });
+      return res.status(409).json({
+        error: `MVola ne confirme pas encore un paiement complet et correspondant (statut : ${payment.status}).`,
+      });
+    }
+    const updated = markPlatformPaymentPaid(org);
+    res.json({ organization: platformOrganizationSummary(updated) });
+  } catch (error) {
+    console.error(
+      '[MVola sandbox] Status check failed:',
+      error instanceof Error ? error.message : 'Erreur inconnue.'
+    );
+    res.status(502).json({ error: 'Vérification du paiement MVola indisponible.' });
+  }
 });
 
 apiGatewayRouter.delete('/platform/organizations/:id', (req, res) => {
@@ -919,35 +1105,124 @@ apiGatewayRouter.post('/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-apiGatewayRouter.post('/organizations', (req, res) => {
-  const { companyName, ownerName, ownerEmail, ownerPassword, structureType, city, nif, enabledModules } =
-    req.body ?? {};
+apiGatewayRouter.post('/organizations', async (req, res) => {
+  const {
+    companyName,
+    ownerName,
+    ownerEmail,
+    ownerPassword,
+    structureType,
+    city,
+    nif,
+    enabledModules,
+    plan,
+  } = req.body ?? {};
   if (!companyName || !ownerName || !ownerEmail || !ownerPassword) {
     return res.status(400).json({ error: 'Nom d’entreprise, dirigeant, e-mail et mot de passe requis.' });
+  }
+  const normalizedOwnerEmail = String(ownerEmail).trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedOwnerEmail)) {
+    return res.status(400).json({ error: 'Saisissez une adresse e-mail professionnelle valide.' });
+  }
+  const validStructureTypes: OrganizationWorkspace['structureType'][] = [
+    'PME',
+    'Grande entreprise',
+    'Startup',
+    'Établissement public',
+    'ONG',
+    'Association',
+    'Indépendant',
+  ];
+  if (structureType !== undefined && !validStructureTypes.includes(structureType)) {
+    return res.status(400).json({ error: 'Type de structure invalide.' });
+  }
+  if (!isPlatformPlanId(plan)) {
+    return res.status(400).json({ error: 'Choisissez une offre MisainaHUB valide.' });
   }
   if (String(ownerPassword).length < 6) {
     return res.status(400).json({ error: 'Le mot de passe doit contenir au moins 6 caractères.' });
   }
-  if (isEmailAlreadyRegistered(String(ownerEmail))) {
+  if (isEmailAlreadyRegistered(normalizedOwnerEmail)) {
     return res.status(409).json({ error: 'Cet e-mail professionnel est déjà associé à un espace.' });
   }
+  if (platformRegistrationsInProgress.has(normalizedOwnerEmail)) {
+    return res.status(409).json({ error: 'Une inscription avec cet e-mail est déjà en cours.' });
+  }
+  if (!process.env.MVOLA_CONSUMER_KEY?.trim() || !process.env.MVOLA_CONSUMER_SECRET) {
+    return res.status(503).json({
+      error: 'Le paiement MVola sandbox n’est pas configuré sur le serveur.',
+    });
+  }
 
-  const validModules = Array.isArray(enabledModules)
-    ? enabledModules.filter((m): m is ErpModuleKey => ALL_ERP_MODULES.includes(m as ErpModuleKey))
-    : undefined;
+  if (
+    enabledModules !== undefined &&
+    (!Array.isArray(enabledModules) ||
+      enabledModules.some((module) => !ALL_ERP_MODULES.includes(module as ErpModuleKey)))
+  ) {
+    return res.status(400).json({ error: 'La liste des modules contient une valeur invalide.' });
+  }
 
-  const created = createOrganizationWorkspace({
-    companyName: String(companyName),
-    ownerName: String(ownerName),
-    ownerEmail: String(ownerEmail),
-    ownerPassword: String(ownerPassword),
-    structureType: structureType || 'PME',
-    city: city || 'Antananarivo',
-    nif,
-    enabledModules: validModules,
-  });
+  const selectedPlan = getPlatformPlan(plan);
+  const registrationStructureType: OrganizationWorkspace['structureType'] =
+    structureType || 'PME';
+  const requestedModules =
+    (enabledModules as ErpModuleKey[] | undefined) ??
+    DEFAULT_MODULES_BY_STRUCTURE[registrationStructureType];
+  const registrationModules = requestedModules.filter((moduleKey) =>
+    isModuleAvailableForPlan(selectedPlan.id, moduleKey)
+  );
+  platformRegistrationsInProgress.add(normalizedOwnerEmail);
+  let payment: Awaited<ReturnType<typeof initiateSandboxPayment>>;
+  try {
+    payment = await initiateSandboxPayment({
+      payerPhone: MVOLA_SANDBOX_PAYER_MSISDN,
+      amountMga: selectedPlan.monthlyMga,
+      description: `MisainaHUB ${selectedPlan.name}`,
+    });
+  } catch (error) {
+    platformRegistrationsInProgress.delete(normalizedOwnerEmail);
+    console.error(
+      '[MVola sandbox] Payment initiation failed:',
+      error instanceof Error ? error.message : 'Erreur inconnue.'
+    );
+    return res.status(502).json({
+      error:
+        'MVola n’a pas confirmé le démarrage du paiement. Vérifiez le portail sandbox ou contactez le propriétaire avant toute nouvelle tentative.',
+    });
+  }
+
+  try {
+    createOrganizationWorkspace({
+      companyName: String(companyName),
+      ownerName: String(ownerName),
+      ownerEmail: normalizedOwnerEmail,
+      ownerPassword: String(ownerPassword),
+      structureType: registrationStructureType,
+      city: city || 'Antananarivo',
+      nif,
+      enabledModules: registrationModules,
+      plan,
+      paymentPhone: MVOLA_SANDBOX_PAYER_MSISDN,
+      paymentReference: payment.reference,
+      paymentCorrelationId: payment.serverCorrelationId,
+      paymentStatus: payment.status,
+    });
+  } catch (error) {
+    console.error(
+      '[Platform registration] Save failed after MVola initiation:',
+      error instanceof Error ? error.message : 'Erreur inconnue.'
+    );
+    platformRegistrationsInProgress.delete(normalizedOwnerEmail);
+    return res.status(500).json({
+      error: `Le paiement a été initié, mais la demande n’a pas pu être enregistrée. Communiquez la référence ${payment.reference} et le suivi ${payment.serverCorrelationId} au propriétaire MisainaHUB.`,
+      paymentReference: payment.reference,
+    });
+  }
+  platformRegistrationsInProgress.delete(normalizedOwnerEmail);
   res.status(202).json({
-    message: 'Demande envoyée. Votre espace sera accessible après validation par le super-administrateur.',
+    message:
+      'Paiement MVola sandbox initié. La demande restera en attente jusqu’à la vérification du paiement et à la validation par le propriétaire MisainaHUB.',
+    paymentReference: payment.reference,
   });
 });
 
@@ -992,9 +1267,17 @@ apiGatewayRouter.patch('/organization/modules', (req, res) => {
   const sanitized = enabledModules.filter((m): m is ErpModuleKey =>
     ALL_ERP_MODULES.includes(m as ErpModuleKey)
   );
+  if (sanitized.some((moduleKey) => !isModuleAvailableForPlan(ctx.org.plan, moduleKey))) {
+    return res.status(403).json({
+      error: 'Documents et Big Data BI sont disponibles uniquement avec les forfaits Pro et Premium.',
+    });
+  }
 
   const nextOrg = updateOrganization(ctx.org.id, (org) => {
-    org.enabledModules = sanitized;
+    const retainedPlanModules = org.enabledModules.filter(
+      (moduleKey) => !isModuleAvailableForPlan(org.plan, moduleKey)
+    );
+    org.enabledModules = [...new Set([...sanitized, ...retainedPlanModules])];
     appendAuditLog(org, {
       actorName: access.actorName,
       actorRole: access.actorRole,
@@ -4928,20 +5211,18 @@ apiGatewayRouter.patch('/finance/contracts/:id', (req, res) => {
 
 // 15. Organization Plan Switcher
 apiGatewayRouter.patch('/organization/plan', (req, res) => {
-  const ctx = resolveAuthenticatedContext(req, res);
+  const ctx = resolvePlatformAdmin(req, res);
   if (!ctx) return;
-  const access = checkAccess(ctx, 'permissions_admin', 'update');
-  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
-
   const { plan } = req.body ?? {};
-  if (plan !== 'gratuit' && plan !== 'pro' && plan !== 'premium') {
+  if (!isPlatformPlanId(plan)) {
     return res.status(400).json({ error: 'Formule invalide.' });
   }
-  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+  const nextOrg = updatePlatformOrganization(ctx.org.id, (org) => {
     org.plan = plan;
+    org.platformSubscriptionAmountMga = getPlatformPlan(plan).monthlyMga;
     appendAuditLog(org, {
-      actorName: access.actorName,
-      actorRole: access.actorRole,
+      actorName: ctx.realMember.fullName,
+      actorRole: 'Propriétaire MisainaHUB',
       serviceName: 'auth-service',
       action: 'Formule abonnement mise à jour',
       resourceRef: `Plan ${plan.toUpperCase()}`,

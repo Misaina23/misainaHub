@@ -8,7 +8,8 @@
   },
   "scripts": {
     "start": "tsx gateway/server.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:subscriptions": "tsx --test shared/mvola.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

@@ -16,8 +16,8 @@ export const SELECTABLE_ERP_MODULES: SelectableErpModule[] = [
   },
   {
     key: 'sales',
-    label: 'Ventes, CRM & Ariary',
-    description: 'Pipeline prospects, devis, factures TVA 20% et Mobile Money.',
+    label: 'Ventes, CRM, Locations & Transport',
+    description: 'Pipeline prospects, devis, factures TVA 20%, locations et demandes de transport.',
     moduleGroup: 'Ventes & CRM',
   },
   {

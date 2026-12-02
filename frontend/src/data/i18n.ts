@@ -21,8 +21,8 @@ export function getLocalizedDomains(lang: AppLang): BusinessDomain[] {
     },
     'ventes-crm': {
       name: 'Sales, CRM & Invoicing',
-      summary: 'Sales pipeline, quotes, delivery slips, Ariary invoices with 20% VAT, and Mobile Money collections.',
-      modules: ['Lead pipeline', 'Quotes & Sales orders', 'Ariary invoicing (VAT)', 'MVola · Orange · Airtel Money', 'Automated reminders', 'Customer support'],
+      summary: 'Sales pipeline, rentals and transport requests, quotes, Ariary invoices with 20% VAT, and Mobile Money collections.',
+      modules: ['Lead pipeline', 'Quotes & Sales orders', 'Rentals & transport', 'Ariary invoicing (VAT)', 'Mobile Money', 'Automated reminders'],
     },
     'achats-stocks': {
       name: 'Purchasing, Suppliers & Inventory',
@@ -68,6 +68,11 @@ export function getLocalizedDomains(lang: AppLang): BusinessDomain[] {
       name: 'Data Governance & Quality',
       summary: 'HR access controls, business data consistency checks, and workspace action logging.',
       modules: ['HR access controls', 'NIF/SKU duplicate check', 'Action audit trail', 'Local JSON storage', 'Organization-level isolation', 'Local exports'],
+    },
+    'locations-transport': {
+      name: 'Rentals & Transport',
+      summary: 'Private housing and vehicle listings, availability, rental agreements, and registered customer requests.',
+      modules: ['Housing and rooms', 'Motorbikes and cars', 'Daily / monthly / trip pricing', 'Availability', 'Rental contracts and customer requests'],
     },
     'admin-rbac': {
       name: 'Admin, RBAC & Audit Trail',
@@ -141,18 +146,17 @@ export function getLocalizedComparisonRows(lang: AppLang) {
 export function getLocalizedPricingPlans(lang: AppLang) {
   if (lang === 'fr') return PRICING_PLANS;
   return PRICING_PLANS.map((p) => {
-    if (p.id === 'gratuit') {
+    if (p.id === 'essentiel') {
       return {
         ...p,
-        name: 'Free',
-        audience: 'To get started: sales, team, and core projects',
-        limitLabel: 'Up to 3 members',
-        cta: 'Start for free',
+        name: 'Essentials',
+        audience: 'Start with the business domains that fit your needs.',
+        serviceLevel: 'Standard support',
+        cta: 'Choose Essentials',
         features: [
-          'Clients, quotes, and Ariary invoicing',
-          'Core HR: employees, leave, attendance',
-          'Projects Kanban, MEAL & task tracking',
-          'MVola, Orange & Airtel Money collections',
+          'Unlimited members and selectable domains at no extra charge',
+          'Transport, HR & payroll, sales, finance, and Big Data BI',
+          'Standard support',
         ],
       };
     }
@@ -160,28 +164,26 @@ export function getLocalizedPricingPlans(lang: AppLang) {
       return {
         ...p,
         name: 'Pro',
-        audience: 'For growing teams: purchasing, accounting, payroll, and CRM',
-        limitLabel: 'Up to 25 members',
-        cta: 'Try 7 days free',
+        audience: 'For teams looking for enhanced support.',
+        serviceLevel: 'Priority support',
+        cta: 'Choose Pro',
         features: [
-          'Everything in Free included',
-          'Full Madagascar payroll (CNaPS, OSTIE, IRSA)',
-          'Purchasing, vendors, and multi-warehouse stock',
-          'PCG 2005 accounting and bank reconciliation',
+          'Unlimited members and selectable domains at no extra charge',
+          'All domains, including Transport and Big Data BI',
+          'Priority support',
         ],
       };
     }
     return {
       ...p,
       name: 'Premium',
-      audience: 'For established organizations: legal, quality, and BI',
-      limitLabel: 'Unlimited members',
-      cta: 'Activate Premium trial',
+      audience: 'For organizations seeking personalized support.',
+      serviceLevel: 'Personalized assistance',
+      cta: 'Choose Premium',
       features: [
-        'Everything in Pro included',
-        'Legal department, contracts, and compliance',
-        'Data governance and extended audit trail',
-        'Decision BI, 90-day forecasts, and private Docker',
+        'Unlimited members and selectable domains at no extra charge',
+        'All domains, including Transport and Big Data BI',
+        'Personalized assistance',
       ],
     };
   });
@@ -200,7 +202,7 @@ export function getLocalizedFaqItems(lang: AppLang) {
     },
     {
       q: 'Which payment methods are supported for subscriptions and client invoices?',
-      a: 'You can pay and collect via MVola, Orange Money, Airtel Money, local bank transfer, or cash. No international credit card is required to start the 7-day Premium trial.',
+      a: 'Subscription payments are currently in MVola sandbox testing and remain pending until verified by the MisainaHUB owner. Other payment methods may be used for your organization’s invoicing operations.',
     },
     {
       q: 'How are HR and financial data secured?',
@@ -217,8 +219,8 @@ export function getLocalizedSelectableModules(lang: AppLang): SelectableErpModul
       description: 'Employees, leave requests, CNaPS, OSTIE, FMFP, and IRSA payslips.',
     },
     sales: {
-      label: 'Sales, CRM & Ariary',
-      description: 'Lead pipeline, quotes, 20% VAT invoices, and Mobile Money payments.',
+      label: 'Sales, CRM, Rentals & Transport',
+      description: 'Lead pipeline, quotes, 20% VAT invoices, rentals, and transport requests.',
     },
     inventory: {
       label: 'Purchasing & Inventory',

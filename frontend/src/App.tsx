@@ -6,6 +6,7 @@ import { MhubIntroOverlay } from './components/BrandLogos';
 import { apiUrl } from './api';
 import type { ErpModuleKey, ErpStatePayload, HealthPayload } from './types/erp';
 import type { StructureType } from './data/modules';
+import type { PlatformPlanId } from '../../shared/platformPlans.ts';
 
 const TOKEN_STORAGE_KEY = 'misainahub_session_token';
 
@@ -25,6 +26,7 @@ export default function App() {
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
+  const [selectedPlan, setSelectedPlan] = useState<PlatformPlanId>('essentiel');
   const [showWorkspace, setShowWorkspace] = useState(false);
   const [activeSection, setActiveSection] = useState<WorkspaceSection>('dashboard');
   const [erpState, setErpState] = useState<ErpStatePayload | null>(null);
@@ -223,6 +225,7 @@ export default function App() {
     city: string;
     nif?: string;
     enabledModules: ErpModuleKey[];
+    plan: PlatformPlanId;
   }) => {
     setAuthError(null);
     setAuthNotice(null);
@@ -237,8 +240,12 @@ export default function App() {
         setAuthError(result.error || 'Création impossible.');
         return;
       }
-      const result = (await response.json()) as { message?: string };
-      setAuthNotice(result.message || 'Votre demande a été envoyée pour validation.');
+      const result = (await response.json()) as { message?: string; paymentReference?: string };
+      setAuthNotice(
+        result.paymentReference
+          ? `${result.message || 'Demande envoyée.'} Référence MVola : ${result.paymentReference}`
+          : result.message || 'Votre demande a été envoyée pour validation.'
+      );
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Création impossible.');
     }
@@ -304,12 +311,16 @@ export default function App() {
           onEnterErp={enterWorkspace}
           onOpenOrgPortal={openAuth}
           onReplayIntro={() => setShowIntro(true)}
-          onSelectPlan={() => openAuth('register')}
+          onSelectPlan={(plan) => {
+            setSelectedPlan(plan);
+            openAuth('register');
+          }}
         />
       )}
       <CompanyAuthModal
         open={authModalOpen}
         initialMode={authModalMode}
+        initialPlan={selectedPlan}
         authError={authError}
         authNotice={authNotice}
         onClearError={clearAuthMessages}

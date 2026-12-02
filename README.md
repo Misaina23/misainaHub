@@ -31,6 +31,16 @@ L’espace propriétaire **MisainaHUB** est initialisé depuis `SUPER_ADMIN_EMAI
 
 Les nouveaux espaces entreprise/ONG restent en attente jusqu’à leur validation. Suspendre, refuser ou archiver révoque immédiatement leurs sessions ouvertes ; l’archivage conserve les données et peut être réactivé.
 
+### Offres, paiement MVola et échéances
+
+Les forfaits sont mensuels : Essentiel à 50 000 Ar, Pro à 85 000 Ar et Premium à 125 000 Ar. Les membres sont illimités et les domaines métier, dont Locations & Transport et Big Data BI, sont sélectionnables sans supplément. Les niveaux de forfait différencient l’accompagnement, pas l’accès aux domaines. L’essai et l’offre gratuits ne sont plus proposés aux nouvelles inscriptions.
+
+Le parcours d’inscription initie un paiement **MVola sandbox** côté serveur. Les clés `MVOLA_CONSUMER_KEY` et `MVOLA_CONSUMER_SECRET` doivent être configurées uniquement dans l’environnement backend. Le sandbox utilise le numéro payeur `0343500003` et le compte marchand `0343500004`; il ne permet pas l’encaissement réel. `MVOLA_CALLBACK_URL` peut pointer vers `https://<backend>/api/v1/platform/mvola/callback` après enregistrement de l’URL HTTPS dans le portail MVola. Le propriétaire peut aussi vérifier l’état depuis la gestion de la plateforme. Une transaction n’est marquée payée qu’après vérification du statut et des détails auprès de l’API sandbox (montant, devise, référence et numéros); l’activation de l’espace reste soumise à l’approbation du propriétaire. Le gateway utilise le `fetch` natif de Node 22 plutôt que le paquet communautaire `mvola` 1.2.0, dont les dépendances incluent une version vulnérable d’Axios.
+
+Les échéances actives dans les 30 jours ou déjà dépassées génèrent au plus une notification par organisation et par mois, enregistrée dans le stockage persistant et visible uniquement dans l’espace propriétaire. Pour le déploiement Render, définir les identifiants MVola et l’URL HTTPS de callback dans les variables d’environnement du service backend. Ne pas envoyer les secrets dans le frontend ni les committer.
+
+Lors du chargement d’un ancien stockage JSON, l’offre `gratuit` est migrée vers `essentiel`; tout montant nul ou absent est remplacé par le prix catalogue du forfait. Les essais des organisations clientes deviennent « en attente ». Modules et dates d’échéance sont conservés; les organisations restent actives pendant la migration, sans prélèvement ni suspension automatique.
+
 Configurer `SUPER_ADMIN_EMAIL` et `SUPER_ADMIN_PASSWORD` (8 caractères minimum, secret fort et unique) dans l’environnement local ou le fichier `.env` de Compose. `SUPER_ADMIN_NAME`, `PLATFORM_ORGANIZATION_NAME` et `PLATFORM_ORGANIZATION_CITY` sont configurables ; ils ont des valeurs par défaut. Ne jamais committer `.env`. Le compte propriétaire de MisainaHUB est créé une seule fois : changer les variables de mot de passe après création ne réinitialise pas le hash déjà enregistré dans le stockage.
 
 ## Démarrage Docker

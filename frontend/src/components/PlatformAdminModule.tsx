@@ -3,6 +3,7 @@ import { Archive, Check, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { SELECTABLE_ERP_MODULES } from '../data/modules';
 import type { ErpModuleKey } from '../types/erp';
 import { apiUrl } from '../api';
+import { PLATFORM_PLANS, type PlatformPlanId } from '../../../shared/platformPlans.ts';
 
 interface PlatformOrganization {
   id: string;
@@ -12,11 +13,14 @@ interface PlatformOrganization {
   ownerEmail: string;
   createdAt: string;
   status: 'pending' | 'active' | 'suspended' | 'rejected' | 'archived';
-  plan: 'gratuit' | 'pro' | 'premium';
+  plan: PlatformPlanId;
   subscriptionStatus: 'trial' | 'pending' | 'paid' | 'overdue';
   subscriptionAmountMga: number;
   subscriptionExpiresAt: string;
   paymentReference: string;
+  paymentPhone: string;
+  mvolaStatus: string;
+  paymentCorrelationId: string;
   adminNote: string;
   enabledModules: ErpModuleKey[];
   memberCount: number;
@@ -26,6 +30,7 @@ const API = apiUrl('/api/v1/platform/organizations');
 
 export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken }) => {
   const [organizations, setOrganizations] = useState<PlatformOrganization[]>([]);
+  const [subscriptionAlerts, setSubscriptionAlerts] = useState<PlatformOrganization[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -35,12 +40,13 @@ export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken
       headers: { Authorization: `Bearer ${authToken}` },
     });
     const payload = (await response.json()) as
-      | { organizations: PlatformOrganization[] }
+      | { organizations: PlatformOrganization[]; subscriptionAlerts: PlatformOrganization[] }
       | { error: string };
     if (!response.ok || !('organizations' in payload)) {
       throw new Error('error' in payload ? payload.error : 'Chargement des organisations impossible.');
     }
     setOrganizations(payload.organizations);
+    setSubscriptionAlerts(payload.subscriptionAlerts);
   }, [authToken]);
 
   useEffect(() => {
@@ -65,11 +71,33 @@ export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken
       if (!response.ok || !payload.organization) {
         throw new Error(payload.error || 'Modification impossible.');
       }
-      setOrganizations((current) =>
-        current.map((org) => (org.id === id ? payload.organization! : org))
-      );
+      await loadOrganizations();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Modification impossible.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const checkMvolaPayment = async (id: string) => {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(`${API}/${encodeURIComponent(id)}/mvola-check`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      });
+      const payload = (await response.json()) as
+        | { organization: PlatformOrganization }
+        | { error: string };
+      if (!response.ok || !('organization' in payload)) {
+        throw new Error('error' in payload ? payload.error : 'Vérification MVola impossible.');
+      }
+      await loadOrganizations();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Vérification MVola impossible.');
     } finally {
       setBusy(false);
     }
@@ -106,6 +134,7 @@ export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken
         throw new Error(payload.error || 'Suppression impossible.');
       }
       setOrganizations((current) => current.filter((item) => item.id !== org.id));
+      setSubscriptionAlerts((current) => current.filter((item) => item.id !== org.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Suppression impossible.');
     } finally {
@@ -165,6 +194,22 @@ export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken
         ))}
       </div>
 
+      {subscriptionAlerts.length > 0 && (
+        <section
+          role="status"
+          className="rounded-xl border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950 dark:bg-amber-950/30 dark:text-amber-100"
+        >
+          <h3 className="font-semibold">Échéances à suivre ce mois-ci</h3>
+          <ul className="mt-2 list-inside list-disc">
+            {subscriptionAlerts.map((org) => (
+              <li key={org.id}>
+                {org.name} · échéance {org.subscriptionExpiresAt}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {error && (
         <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-700">
           {error}
@@ -221,16 +266,20 @@ export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken
           <div className="grid gap-3 md:grid-cols-3">
             <label className="text-sm">Offre
               <select value={org.plan} onChange={(event) => void patchOrganization(org.id, { plan: event.target.value })} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-transparent px-3 py-2">
-                <option value="gratuit">Gratuit</option><option value="pro">Pro</option><option value="premium">Premium</option>
+                {PLATFORM_PLANS.map((plan) => (
+                  <option key={plan.id} value={plan.id}>
+                    {plan.name} · {plan.monthlyMga.toLocaleString('fr-FR')} Ar/mois
+                  </option>
+                ))}
               </select>
             </label>
             <label className="text-sm">Paiement
               <select value={org.subscriptionStatus} onChange={(event) => void patchOrganization(org.id, { subscriptionStatus: event.target.value })} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-transparent px-3 py-2">
-                <option value="trial">Essai</option><option value="pending">En attente</option><option value="paid">Payé</option><option value="overdue">En retard</option>
+                <option value="pending">En attente</option><option value="paid">Payé</option><option value="overdue">En retard</option>
               </select>
             </label>
             <label className="text-sm">Montant plateforme (MGA)
-              <input type="number" min="0" value={org.subscriptionAmountMga} onChange={(event) => updateLocalOrganization(org.id, { subscriptionAmountMga: Number(event.target.value) })} onBlur={() => void patchOrganization(org.id, { subscriptionAmountMga: org.subscriptionAmountMga })} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-transparent px-3 py-2" />
+              <input type="number" min="1" value={org.subscriptionAmountMga} onChange={(event) => updateLocalOrganization(org.id, { subscriptionAmountMga: Number(event.target.value) })} onBlur={() => void patchOrganization(org.id, { subscriptionAmountMga: org.subscriptionAmountMga })} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-transparent px-3 py-2" />
             </label>
             <label className="text-sm">Échéance
               <input type="date" value={org.subscriptionExpiresAt} onChange={(event) => updateLocalOrganization(org.id, { subscriptionExpiresAt: event.target.value })} onBlur={() => void patchOrganization(org.id, { subscriptionExpiresAt: org.subscriptionExpiresAt })} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-transparent px-3 py-2" />
@@ -238,10 +287,34 @@ export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken
             <label className="text-sm">Référence du paiement
               <input value={org.paymentReference} onChange={(event) => updateLocalOrganization(org.id, { paymentReference: event.target.value })} onBlur={() => void patchOrganization(org.id, { paymentReference: org.paymentReference })} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-transparent px-3 py-2" />
             </label>
+            <label className="text-sm">Téléphone MVola
+              <input readOnly value={org.paymentPhone} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-transparent px-3 py-2" />
+            </label>
             <label className="text-sm">Note interne
               <input value={org.adminNote} onChange={(event) => updateLocalOrganization(org.id, { adminNote: event.target.value })} onBlur={() => void patchOrganization(org.id, { adminNote: org.adminNote })} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-transparent px-3 py-2" />
             </label>
           </div>
+
+          {org.paymentCorrelationId && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#e9e2d4] dark:border-white/10 p-3 text-sm">
+              <span>
+                Statut MVola : <strong>{org.mvolaStatus || 'pending'}</strong>
+                {org.paymentCorrelationId && (
+                  <span className="ml-2 text-xs text-[#706052] dark:text-[#ada393]">
+                    Suivi {org.paymentCorrelationId}
+                  </span>
+                )}
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void checkMvolaPayment(org.id)}
+                className="rounded-lg border border-[#c2400c] px-3 py-2 text-xs font-semibold text-[#c2400c] disabled:opacity-60"
+              >
+                Vérifier auprès de MVola
+              </button>
+            </div>
+          )}
 
           <fieldset className="space-y-2">
             <legend className="text-sm font-semibold">Modules autorisés</legend>

@@ -43,6 +43,8 @@ import { RentalsModule } from './RentalsModule';
 import { PlatformAdminModule } from './PlatformAdminModule';
 import { SalesCrmModule, type SalesQuickPrefill } from './SalesCrmModule';
 import { SELECTABLE_ERP_MODULES } from '../data/modules';
+import { isModuleAvailableForPlan } from '../../../shared/platformPlans.ts';
+import { PLATFORM_PLANS } from '../../../shared/platformPlans.ts';
 import type {
   EmployeePayrollEntry,
   ErpModuleKey,
@@ -234,8 +236,8 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   };
 
   const enabledModules = useMemo<ErpModuleKey[]>(
-    () =>
-      erpState?.enabledModules || [
+    () => {
+      const currentModules = erpState?.enabledModules || [
         'hr',
         'sales',
         'inventory',
@@ -244,7 +246,12 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
         'bigdata',
         'documents',
         'entraide',
-      ],
+      ];
+      const currentPlan = erpState?.plan ?? 'premium';
+      return currentModules.filter((moduleKey) =>
+        isModuleAvailableForPlan(currentPlan, moduleKey)
+      );
+    },
     [erpState]
   );
 
@@ -276,6 +283,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   );
 
   const toggleWorkspaceModule = async (moduleKey: ErpModuleKey) => {
+    if (!isModuleAvailableForPlan(erpState?.plan ?? 'premium', moduleKey)) return;
     const nextModules = enabledModules.includes(moduleKey)
       ? enabledModules.filter((m) => m !== moduleKey)
       : [...enabledModules, moduleKey];
@@ -438,7 +446,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
               <Building2 className="w-3 h-3" /> Espace privé
             </span>
             <span className="font-mono text-[10px] uppercase font-semibold text-[#706052] dark:text-[#ada393]">
-              {erpState?.plan || 'premium'}
+              {PLATFORM_PLANS.find((plan) => plan.id === erpState?.plan)?.name || 'Premium'}
             </span>
           </div>
           <div className="text-xs font-bold truncate">
@@ -564,13 +572,20 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
     </div>
   );
 
-  const renderModuleDisabled = (label: string) => (
+  const renderModuleDisabled = (label: string, moduleKey?: ErpModuleKey) => {
+    const planRestricted =
+      moduleKey !== undefined &&
+      !isModuleAvailableForPlan(erpState?.plan ?? 'premium', moduleKey);
+    return (
     <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-8 text-center space-y-3">
       <Info className="w-7 h-7 mx-auto text-[#706052] dark:text-[#ada393]" />
-      <h3 className="font-display text-lg font-bold">Module non souscrit — {label}</h3>
+      <h3 className="font-display text-lg font-bold">
+        {planRestricted ? `Module réservé aux forfaits Pro et Premium — ${label}` : `Module non souscrit — ${label}`}
+      </h3>
       <p className="text-sm text-[#706052] dark:text-[#ada393] max-w-md mx-auto">
-        L’organisation <strong>{erpState?.name}</strong> ({erpState?.structureType}) n’a pas activé ce module
-        lors de la configuration de son menu.
+        {planRestricted
+          ? 'Passez au forfait Pro ou Premium pour accéder à ce module.'
+          : <>L’organisation <strong>{erpState?.name}</strong> ({erpState?.structureType}) n’a pas activé ce module lors de la configuration de son menu.</>}
       </p>
       <div className="flex items-center justify-center gap-3">
         <button
@@ -580,7 +595,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
         >
           Retour au tableau de bord
         </button>
-        {can('permissions_admin', 'update') && (
+        {!planRestricted && can('permissions_admin', 'update') && (
           <button
             type="button"
             onClick={() => onChangeSection('permissions')}
@@ -591,7 +606,8 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
         )}
       </div>
     </div>
-  );
+    );
+  };
 
   return (
     <div className="min-h-screen flex bg-[#fffcf1] dark:bg-[#140e0a] text-[#24180f] dark:text-[#f6f2e7]">
@@ -1436,7 +1452,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
               {/* 6B. BIG DATA & AGENT IA AUTONOME */}
               {activeSection === 'bigdata' &&
                 (!hasModule('bigdata') ? (
-                  renderModuleDisabled('Big Data & Prévisions BI')
+                  renderModuleDisabled('Big Data & Prévisions BI', 'bigdata')
                 ) : !can('bigdata_bi', 'read') ? (
                   renderPermissionRestricted('Big Data & Prévisions BI')
                 ) : (
@@ -1451,7 +1467,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
               {/* 6C. DOCUMENTS EXCHANGE, SIGNATURE & ONLINE STAMP */}
               {activeSection === 'documents' &&
                 (!hasModule('documents') ? (
-                  renderModuleDisabled('Documents, Signature & Tampon')
+                  renderModuleDisabled('Documents, Signature & Tampon', 'documents')
                 ) : !can('documents_sign', 'read') ? (
                   renderPermissionRestricted('Documents, Signature & Tampon')
                 ) : (
@@ -1516,14 +1532,17 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                         </p>
                       </div>
                       <span className="font-mono text-xs text-[#706052] dark:text-[#ada393]">
-                        {enabledModules.length} / {SELECTABLE_ERP_MODULES.length} actifs
+                        {enabledModules.length} / {SELECTABLE_ERP_MODULES.filter((module) =>
+                          isModuleAvailableForPlan(erpState.plan, module.key)
+                        ).length} actifs
                       </span>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                       {SELECTABLE_ERP_MODULES.map((mod) => {
                         const checked = hasModule(mod.key);
-                        const editable = can('permissions_admin', 'update');
+                        const planAllowsModule = isModuleAvailableForPlan(erpState.plan, mod.key);
+                        const editable = can('permissions_admin', 'update') && planAllowsModule;
                         return (
                           <label
                             key={mod.key}
@@ -1550,6 +1569,11 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                               <div className="font-mono text-[10px] text-[#706052] dark:text-[#ada393]">
                                 {mod.moduleGroup}
                               </div>
+                              {!planAllowsModule && (
+                                <div className="text-[10px] font-semibold text-[#c2400c] dark:text-[#ef6c22]">
+                                  Inclus dans Pro et Premium
+                                </div>
+                              )}
                             </div>
                           </label>
                         );

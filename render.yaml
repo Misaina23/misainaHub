@@ -26,3 +26,13 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: MVOLA_CONSUMER_KEY
+        sync: false
+      - key: MVOLA_CONSUMER_SECRET
+        sync: false
+      - key: MVOLA_MERCHANT_MSISDN
+        value: 0343500004
+      - key: MVOLA_PARTNER_NAME
+        value: MisainaHUB
+      - key: MVOLA_CALLBACK_URL
+        sync: false
