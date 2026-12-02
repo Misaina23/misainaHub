@@ -22,6 +22,7 @@ import type { DocumentExchangeItem, Employee, ErpStatePayload } from '../types/e
 interface DocumentsSignatureModuleProps {
   erpState: ErpStatePayload;
   activeMemberName: string;
+  realMemberId: string;
   canCreate: boolean;
   canUpdate: boolean;
   canApprove?: boolean;
@@ -689,8 +690,10 @@ function buildAdminFormHtml(args: {
 export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> = ({
   erpState,
   activeMemberName,
+  realMemberId,
   canCreate,
   canUpdate,
+  canApprove,
   busyAction,
   onRunAction,
 }) => {
@@ -740,11 +743,13 @@ export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> =
 
   // Employee DocuSign modal state
   const [empSigningDoc, setEmpSigningDoc] = useState<DocumentExchangeItem | null>(null);
-  const [empSignEmployeeId, setEmpSignEmployeeId] = useState('');
   const [empSignFirstName, setEmpSignFirstName] = useState('');
-  const [empSignFullName, setEmpSignFullName] = useState('');
 
   const employees = erpState.employees || [];
+  const realMember = erpState.members.find((member) => member.id === realMemberId);
+  const realEmployee =
+    employees.find((employee) => employee.id === realMember?.employeeId) ||
+    employees.find((employee) => employee.memberId === realMemberId);
   const hrContracts = erpState.hrContracts || [];
   const serviceAssets = erpState.serviceAssets || [];
 
@@ -971,16 +976,12 @@ export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> =
 
   const handleConfirmEmployeeSignature = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!empSigningDoc || !empSignFirstName.trim()) return;
+    if (!empSigningDoc || !realEmployee) return;
     await onRunAction(
       `emp-sign-${empSigningDoc.id}`,
       `/api/v1/documents/${empSigningDoc.id}/employee-sign`,
       'POST',
-      {
-        employeeId: empSignEmployeeId || undefined,
-        firstName: empSignFirstName.trim(),
-        fullName: empSignFullName.trim() || empSignFirstName.trim(),
-      }
+      {}
     );
     setEmpSigningDoc(null);
   };
@@ -994,19 +995,9 @@ export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> =
   };
 
   const openEmployeeSigningModal = (doc: DocumentExchangeItem) => {
+    if (!realEmployee) return;
     setEmpSigningDoc(doc);
-    const linkedEmp = doc.employeeId
-      ? employees.find((em) => em.id === doc.employeeId)
-      : employees.find((em) => em.fullName.toLowerCase() === activeMemberName.toLowerCase());
-    if (linkedEmp) {
-      setEmpSignEmployeeId(linkedEmp.id);
-      setEmpSignFullName(linkedEmp.fullName);
-      setEmpSignFirstName(linkedEmp.fullName.split(' ')[0] || linkedEmp.fullName);
-    } else {
-      setEmpSignEmployeeId('');
-      setEmpSignFullName(doc.employeeName || activeMemberName);
-      setEmpSignFirstName((doc.employeeName || activeMemberName).split(' ')[0] || '');
-    }
+    setEmpSignFirstName(realEmployee.fullName.split(' ')[0] || 'Employé');
   };
 
   const activeStampPreview = draftStampUrl || erpState.organizationStampUrl;
@@ -1479,7 +1470,7 @@ export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> =
                         </span>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          {!doc.signedAt && (
+                          {!doc.signedAt && (canUpdate || canApprove) && (
                             <button
                               type="button"
                               onClick={() => openSigningModal(doc)}
@@ -1489,7 +1480,13 @@ export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> =
                               Visa Organisation &amp; Tampon
                             </button>
                           )}
-                          {!doc.employeeSignedAt && (
+                          {!doc.employeeSignedAt &&
+                            canCreate &&
+                            realEmployee &&
+                            (!doc.employeeId || doc.employeeId === realEmployee.id) &&
+                            (!doc.recipientMemberId || doc.recipientMemberId === realMemberId) &&
+                            (doc.employeeId === realEmployee.id ||
+                              doc.recipientMemberId === realMemberId) && (
                             <button
                               type="button"
                               onClick={() => openEmployeeSigningModal(doc)}
@@ -2189,55 +2186,10 @@ export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> =
               </button>
             </div>
 
-            {employees.length > 0 && (
-              <div>
-                <label className="block text-xs font-medium mb-1">
-                  Collaborateur signataire (RH)
-                </label>
-                <select
-                  value={empSignEmployeeId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setEmpSignEmployeeId(id);
-                    const found = employees.find((em) => em.id === id);
-                    if (found) {
-                      setEmpSignFullName(found.fullName);
-                      setEmpSignFirstName(found.fullName.split(' ')[0] || found.fullName);
-                    }
-                  }}
-                  className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-2 text-sm"
-                >
-                  <option value="">-- Signataire libre / Membre connecté --</option>
-                  {employees.map((em) => (
-                    <option key={em.id} value={em.id}>
-                      {em.matricule} · {em.fullName} ({em.department})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium mb-1">
-                  Prénom employé (génère le tracé)
-                </label>
-                <input
-                  required
-                  value={empSignFirstName}
-                  onChange={(e) => setEmpSignFirstName(e.target.value)}
-                  placeholder="ex: Rindra"
-                  className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Nom complet de l’employé</label>
-                <input
-                  required
-                  value={empSignFullName}
-                  onChange={(e) => setEmpSignFullName(e.target.value)}
-                  className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-2 text-sm"
-                />
+            <div>
+              <label className="block text-xs font-medium mb-1">Signataire authentifié</label>
+              <div className="rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-3 py-2 text-sm">
+                {realEmployee?.fullName}
               </div>
             </div>
 
@@ -2272,7 +2224,7 @@ export const DocumentsSignatureModule: React.FC<DocumentsSignatureModuleProps> =
               </button>
               <button
                 type="submit"
-                disabled={busyAction === `emp-sign-${empSigningDoc.id}` || !empSignFirstName.trim()}
+                disabled={busyAction === `emp-sign-${empSigningDoc.id}` || !realEmployee}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#124c2a] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 <UserCheck className="w-3.5 h-3.5" />

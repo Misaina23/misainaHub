@@ -337,9 +337,6 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
       const headers: Record<string, string> = {
         Authorization: `Bearer ${authToken}`,
       };
-      if (activeMemberId && activeMemberId !== realMemberId) {
-        headers['x-impersonate-member-id'] = activeMemberId;
-      }
       const res = await fetch('/api/v1/mobile/my-qr-pass', { headers });
       if (!res.ok) return;
       const data = (await res.json()) as QrPassData;
@@ -358,13 +355,13 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
     } finally {
       setQrLoading(false);
     }
-  }, [authToken, erpState, activeMemberId, realMemberId]);
+  }, [authToken, erpState]);
 
   useEffect(() => {
     if (isAuthenticated && erpState) {
       void fetchQrPass();
     }
-  }, [isAuthenticated, erpState, activeMemberId, fetchQrPass]);
+  }, [isAuthenticated, erpState, fetchQrPass]);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {

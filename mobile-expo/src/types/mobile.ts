@@ -151,6 +151,7 @@ export interface MobileNotificationItem {
   body: string;
   category: 'conge' | 'badge' | 'document' | 'reunion' | 'rh' | 'client';
   recipientMemberId?: string;
+  recipientRoleIds?: string[];
   readByMemberIds: string[];
   actionTarget?: string;
   resourceRef?: string;

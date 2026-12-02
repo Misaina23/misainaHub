@@ -141,9 +141,6 @@ export default function App() {
         'Content-Type': 'application/json',
         Authorization: 'Bearer ' + authToken,
       };
-      if (activeMemberId && activeMemberId !== realMemberId) {
-        headers['x-impersonate-member-id'] = activeMemberId;
-      }
       const response = await fetch(url, {
         method,
         headers,
@@ -167,7 +164,7 @@ export default function App() {
       if (nextState?.id) setErpState(nextState);
       else await fetchSessionAndState(authToken);
     },
-    [authToken, activeMemberId, realMemberId, clearSessionState, fetchSessionAndState]
+    [authToken, clearSessionState, fetchSessionAndState]
   );
 
   const applyAuthenticatedSession = (payload: {

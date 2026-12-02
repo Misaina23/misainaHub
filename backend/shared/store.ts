@@ -207,6 +207,7 @@ export interface MobileNotificationRecord {
   body: string;
   category: 'conge' | 'badge' | 'document' | 'reunion' | 'rh' | 'client';
   recipientMemberId?: string;
+  recipientRoleIds?: string[];
   recipientName?: string;
   readByMemberIds: string[];
   actionTarget?: string;

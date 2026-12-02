@@ -163,6 +163,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   const [invitePassword, setInvitePassword] = useState('');
   const [inviteDept, setInviteDept] = useState('Opérations');
   const [inviteRoleId, setInviteRoleId] = useState('role-sales');
+  const [inviteEmployeeId, setInviteEmployeeId] = useState('');
 
   // Module forms state
   const [salesQuickPrefill, setSalesQuickPrefill] = useState<SalesQuickPrefill | null>(null);
@@ -238,6 +239,21 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   );
 
   const hasModule = (moduleKey: ErpModuleKey): boolean => enabledModules.includes(moduleKey);
+
+  const availableEmployeesForMember = (memberId?: string) =>
+    (erpState?.employees || []).filter((employee) => {
+      const linkedMember = erpState?.members.find(
+        (member) => member.employeeId === employee.id && member.id !== memberId
+      );
+      return (
+        !linkedMember &&
+        (!employee.memberId || employee.memberId === memberId) &&
+        (!memberId ||
+          !erpState?.employees.some(
+            (other) => other.id !== employee.id && other.memberId === memberId
+          ))
+      );
+    });
 
   const visibleNavItems = useMemo(
     () => NAV_ITEMS.filter((item) => !item.moduleKey || enabledModules.includes(item.moduleKey)),
@@ -373,11 +389,13 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
       password: invitePassword,
       department: inviteDept.trim(),
       roleId: inviteRoleId,
+      employeeId: inviteEmployeeId || undefined,
     });
     if (!ok) return;
     setInviteName('');
     setInviteEmail('');
     setInvitePassword('');
+    setInviteEmployeeId('');
   };
 
   const inspectedRole =
@@ -1408,6 +1426,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                   <DocumentsSignatureModule
                     erpState={erpState}
                     activeMemberName={activeMember?.fullName || 'Signataire'}
+                    realMemberId={realMemberId}
                     canCreate={can('documents_sign', 'create')}
                     canUpdate={can('documents_sign', 'update')}
                     canApprove={can('documents_sign', 'approve')}
@@ -1660,7 +1679,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     {can('permissions_admin', 'create') && (
                       <form
                         onSubmit={handleInviteMember}
-                        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end rounded-lg bg-[#fffcf1] dark:bg-[#140e0a] border border-[#e9e2d4] dark:border-white/10 p-4"
+                        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end rounded-lg bg-[#fffcf1] dark:bg-[#140e0a] border border-[#e9e2d4] dark:border-white/10 p-4"
                       >
                         <div>
                           <label className="block text-xs font-medium mb-1">Nom complet</label>
@@ -1717,6 +1736,21 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                             ))}
                           </select>
                         </div>
+                        <div>
+                          <label className="block text-xs font-medium mb-1">Dossier employé lié</label>
+                          <select
+                            value={inviteEmployeeId}
+                            onChange={(e) => setInviteEmployeeId(e.target.value)}
+                            className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#1e1712] px-2.5 py-2 text-xs"
+                          >
+                            <option value="">Aucun (compte web)</option>
+                            {availableEmployeesForMember().map((employee) => (
+                              <option key={employee.id} value={employee.id}>
+                                {employee.fullName} · {employee.matricule}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                         <button
                           type="submit"
                           className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] text-[#fefcf4] dark:text-[#1a0b05] px-4 py-2 text-xs font-semibold cursor-pointer"
@@ -1732,6 +1766,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                           <tr className="border-b border-[#e9e2d4] dark:border-white/10 text-[#706052] dark:text-[#ada393]">
                             <th className="py-2.5 font-medium">Collaborateur</th>
                             <th className="py-2.5 font-medium">Service</th>
+                            <th className="py-2.5 font-medium">Dossier RH</th>
                             <th className="py-2.5 font-medium">Rôle RBAC</th>
                             <th className="py-2.5 font-medium text-right">Statut / Test</th>
                           </tr>
@@ -1746,6 +1781,32 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                                 </div>
                               </td>
                               <td className="py-3 text-xs">{m.department}</td>
+                              <td className="py-3">
+                                <select
+                                  disabled={!can('permissions_admin', 'update')}
+                                  value={
+                                    m.employeeId ||
+                                    erpState.employees.find((employee) => employee.memberId === m.id)?.id ||
+                                    ''
+                                  }
+                                  onChange={(e) =>
+                                    void runAction(
+                                      `mem-employee-${m.id}`,
+                                      `/api/v1/rbac/members/${m.id}`,
+                                      'PATCH',
+                                      { employeeId: e.target.value || null }
+                                    )
+                                  }
+                                  className="max-w-48 rounded-md border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-2.5 py-1 text-xs disabled:opacity-60"
+                                >
+                                  <option value="">Aucun lien</option>
+                                  {availableEmployeesForMember(m.id).map((employee) => (
+                                    <option key={employee.id} value={employee.id}>
+                                      {employee.fullName} · {employee.matricule}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
                               <td className="py-3">
                                 <select
                                   disabled={!can('permissions_admin', 'update') || m.id === erpState.members[0]?.id}
