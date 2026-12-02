@@ -17,8 +17,8 @@ interface LeavesAndHrScreenProps {
   activeMemberId: string;
   activeMemberName: string;
   canApproveLeaves: boolean;
-  onSubmitLeave: (payload: Record<string, unknown>) => Promise<void>;
-  onDecideLeave: (id: string, status: 'approved' | 'rejected') => Promise<void>;
+  onSubmitLeave: (payload: Record<string, unknown>) => Promise<boolean>;
+  onDecideLeave: (id: string, status: 'approved' | 'rejected') => Promise<boolean>;
 }
 
 const LEAVE_TYPES = [
@@ -76,7 +76,7 @@ export const LeavesAndHrScreen: React.FC<LeavesAndHrScreenProps> = ({
     if (!startDate.trim() || !endDate.trim() || busy) return;
     setBusy(true);
     try {
-      await onSubmitLeave({
+      const submitted = await onSubmitLeave({
         employeeId: matchedEmp?.id,
         leaveType,
         startDate: startDate.trim(),
@@ -84,6 +84,7 @@ export const LeavesAndHrScreen: React.FC<LeavesAndHrScreenProps> = ({
         interimName: interimName.trim() || undefined,
         reason: reason.trim() || 'Demande envoyée depuis MisainaHUB Mobile',
       });
+      if (!submitted) return;
       setShowForm(false);
       setReason('');
       setInterimName('');

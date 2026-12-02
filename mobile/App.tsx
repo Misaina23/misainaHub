@@ -110,15 +110,19 @@ export default function App() {
     path: string,
     method: 'POST' | 'PATCH',
     body: Record<string, unknown>
-  ) => {
-    if (!token) return;
+  ): Promise<boolean> => {
+    if (!token) {
+      Alert.alert('MisainaHUB Mobile', 'Votre session a expiré. Reconnectez-vous.');
+      return false;
+    }
     try {
       const next = await mobileApi.mutate(apiUrl, token, path, method, body);
       setErpState(next);
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erreur API';
       Alert.alert('MisainaHUB Mobile', msg);
-      throw err;
+      return false;
     }
   };
 

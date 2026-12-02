@@ -289,6 +289,27 @@ export interface RentalLeaseRecord {
   createdAt: string;
 }
 
+export interface RentalPaymentRecord {
+  id: string;
+  receiptNumber: string;
+  leaseId: string;
+  listingId: string;
+  listingTitle: string;
+  listingReference: string;
+  tenantMemberId: string;
+  tenantName: string;
+  rentalStartsAt: string;
+  rentalEndsAt?: string;
+  billingPeriod: RentalLeaseRecord['billingPeriod'];
+  rentalPriceMga: number;
+  amountMga: number;
+  paymentMethod: InvoiceRecord['paymentMethod'];
+  paymentReference: string;
+  paidAt: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
 export interface ClientServiceRequestRecord {
   id: string;
   memberId: string;
@@ -886,6 +907,7 @@ export interface OrganizationWorkspace {
   invoices: InvoiceRecord[];
   rentalListings?: RentalListingRecord[];
   rentalLeases?: RentalLeaseRecord[];
+  rentalPayments?: RentalPaymentRecord[];
   clientServiceRequests?: ClientServiceRequestRecord[];
   clientPaymentSubmissions?: ClientPaymentSubmissionRecord[];
   quotes?: SalesQuoteRecord[];
@@ -1473,6 +1495,7 @@ export function createOrganizationWorkspace(input: {
     invoices: [],
     rentalListings: [],
     rentalLeases: [],
+    rentalPayments: [],
     clientServiceRequests: [],
     clientPaymentSubmissions: [],
     quotes: [],

@@ -181,7 +181,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             Plateforme Web vs APK Mobile
           </Text>
           <Text style={[styles.diffText, { color: palette.mutedFg }]}>
-            • Plateforme Web : comptabilité PCG 2005, stocks, Big Data IA &amp; paramétrage RBAC.{'\n'}
+            • Plateforme Web : suivi opérationnel des financements et dépenses, stocks, BI &amp; paramétrage RBAC.{'\n'}
             • APK Mobile Expo : espace employé limité aux RH/documents ou espace privé des clients déjà inscrits par l’organisation.
           </Text>
         </View>

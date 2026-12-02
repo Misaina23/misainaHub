@@ -381,6 +381,9 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   const runModuleAction = (...args: Parameters<typeof runAction>): Promise<void> =>
     runAction(...args).then(() => undefined);
 
+  const runRentalAction = (...args: Parameters<typeof runAction>): Promise<boolean> =>
+    runAction(...args);
+
   const handleQuickSellFromInventory = (inventoryItemId: string) => {
     setSalesQuickPrefill({
       key: Date.now(),
@@ -1232,7 +1235,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     canDelete={can('ventes_factures', 'delete')}
                     canApprove={can('ventes_factures', 'approve')}
                     busyAction={busyAction}
-                    onRunAction={runModuleAction}
+                    onRunAction={runRentalAction}
                   />
                 ))}
 

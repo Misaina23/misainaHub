@@ -1,13 +1,14 @@
 # MisainaHUB Mobile Employé
 
-Application compagnon Expo réservée aux comptes employés associés à un dossier RH dans l’espace de leur organisation. À la connexion, la passerelle vérifie ce lien ; un compte sans dossier employé ne peut pas ouvrir de session mobile.
+Application compagnon Expo destinée aux comptes employés associés à un dossier RH et aux comptes clients explicitement créés par leur organisation. À la connexion, la passerelle vérifie le lien avec le dossier employé ou le rôle client ; les autres rôles ne peuvent pas ouvrir de session mobile.
 
 L’application comprend uniquement :
 
 - **RH et congés** : consulter ses informations RH, déposer une demande et, si le rôle le permet, traiter les demandes autorisées.
 - **Documents** : consulter les documents qui concernent l’employé, partager un document avec un collègue, en accuser réception ou signer les documents qui lui sont destinés.
+- **Espace client** : consulter les factures et offres de logement/transport, soumettre une demande et déclarer un paiement pour vérification.
 
-Les autres modules ERP — ventes, CRM, stocks, projets, finance, Big Data, entraide et administration — restent accessibles uniquement depuis l’interface web selon les permissions du compte. Le gateway refuse aussi les routes hors périmètre lorsqu’une session mobile est utilisée.
+Les autres modules ERP — ventes de l’organisation, CRM, stocks, projets, finance, Big Data, entraide et administration — restent accessibles uniquement depuis l’interface web selon les permissions du compte. Les clients ne voient que leur espace privé. La passerelle refuse aussi les routes hors périmètre lorsqu’une session mobile est utilisée.
 
 ## Lancer en développement (Expo Go)
 

@@ -18,7 +18,8 @@
     "test:purchasing": "tsx --test backend/shared/purchaseWorkflow.test.ts",
     "test:finance": "tsx --test frontend/src/utils/paymentReconciliation.test.ts frontend/src/utils/financeCsv.test.ts",
     "test:projects": "tsx --test frontend/src/utils/projectMetrics.test.ts",
-    "test:platform-admin": "tsx --test frontend/src/utils/platformOrganizationsPayload.test.ts"
+    "test:platform-admin": "tsx --test frontend/src/utils/platformOrganizationsPayload.test.ts",
+    "test:mobile": "tsx --test mobile/src/utils/html.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

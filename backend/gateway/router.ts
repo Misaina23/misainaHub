@@ -44,6 +44,7 @@ import {
   type LegalContractRecord,
   type RentalLeaseRecord,
   type RentalListingRecord,
+  type RentalPaymentRecord,
   type MealActivityReportRecord,
   madagascarNowStamp,
   madagascarTodayISO,
@@ -457,6 +458,7 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
     purchaseOrders: org.purchaseOrders || [],
     rentalListings: org.rentalListings || [],
     rentalLeases: org.rentalLeases || [],
+    rentalPayments: org.rentalPayments || [],
     clientServiceRequests: org.clientServiceRequests || [],
     clientPaymentSubmissions: org.clientPaymentSubmissions || [],
     mealProjects: org.mealProjects || [],
@@ -518,6 +520,9 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
           )
         : [],
       rentalLeases: activeLeases,
+      rentalPayments: state.rentalPayments.filter(
+        (payment) => payment.tenantMemberId === viewer.id
+      ),
       clientServiceRequests: state.clientServiceRequests.filter(
         (request) => request.memberId === viewer.id
       ),
@@ -648,6 +653,11 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
       ? viewer.roleId === 'role-client'
         ? state.rentalLeases.filter((lease) => lease.tenantMemberId === viewer.id)
         : state.rentalLeases
+      : [],
+    rentalPayments: canReadSales
+      ? viewer.roleId === 'role-client'
+        ? state.rentalPayments.filter((payment) => payment.tenantMemberId === viewer.id)
+        : state.rentalPayments
       : [],
     clientServiceRequests: canReadSales
       ? viewer.roleId === 'role-client'
@@ -3100,6 +3110,89 @@ apiGatewayRouter.patch('/sales/rental-leases/:id', (req, res) => {
     if (notes !== undefined) lease.notes = String(notes).trim().slice(0, 1000) || undefined;
   });
   res.json(serializeStateForContext(ctx, nextOrg));
+});
+
+apiGatewayRouter.post('/sales/rental-leases/:id/payments', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'approve', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const lease = (ctx.org.rentalLeases || []).find((item) => item.id === req.params.id);
+  if (!lease) return res.status(404).json({ error: 'Location ou réservation introuvable.' });
+
+  const { amountMga, paymentMethod, paymentReference, paidAt } = req.body ?? {};
+  const amount = Number(amountMga);
+  const validMethods: InvoiceRecord['paymentMethod'][] = [
+    'MVola',
+    'Orange Money',
+    'Airtel Money',
+    'Virement',
+    'Espèces',
+  ];
+  const reference = typeof paymentReference === 'string' ? paymentReference.trim() : '';
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    return res.status(400).json({ error: 'Le montant encaissé doit être un nombre entier positif en MGA.' });
+  }
+  if (!validMethods.includes(paymentMethod)) {
+    return res.status(400).json({ error: 'Moyen de paiement invalide.' });
+  }
+  if (!reference || reference.length > 80) {
+    return res.status(400).json({ error: 'Référence de paiement requise (80 caractères maximum).' });
+  }
+  if (
+    (ctx.org.rentalPayments || []).some(
+      (payment) =>
+        payment.paymentMethod === paymentMethod &&
+        payment.paymentReference.toLowerCase() === reference.toLowerCase()
+    )
+  ) {
+    return res.status(409).json({ error: 'Cette référence de paiement a déjà été enregistrée.' });
+  }
+  if (!isValidIsoDate(paidAt) || paidAt > madagascarTodayISO()) {
+    return res.status(400).json({ error: 'Date d’encaissement invalide.' });
+  }
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const payments = org.rentalPayments || (org.rentalPayments = []);
+    const year = paidAt.slice(0, 4);
+    const yearPrefix = `REC-LOC-${year}-`;
+    const sequence = nextSequenceFromRefs(
+      payments
+        .map((payment) => payment.receiptNumber)
+        .filter((receiptNumber) => receiptNumber.startsWith(yearPrefix))
+    );
+    const listing = (org.rentalListings || []).find((item) => item.id === lease.listingId);
+    const payment: RentalPaymentRecord = {
+      id: `rental-payment-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      receiptNumber: `${yearPrefix}${String(sequence).padStart(5, '0')}`,
+      leaseId: lease.id,
+      listingId: lease.listingId,
+      listingTitle: listing?.title || 'Offre supprimée',
+      listingReference: listing?.reference || lease.listingId,
+      tenantMemberId: lease.tenantMemberId,
+      tenantName: lease.tenantName,
+      rentalStartsAt: lease.startsAt,
+      rentalEndsAt: lease.endsAt,
+      billingPeriod: lease.billingPeriod,
+      rentalPriceMga: lease.priceMga,
+      amountMga: amount,
+      paymentMethod,
+      paymentReference: reference.slice(0, 80),
+      paidAt,
+      recordedBy: access.actorName,
+      createdAt: madagascarNowStamp(),
+    };
+    payments.unshift(payment);
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'sales-crm-service',
+      action: 'Paiement de location encaissé',
+      resourceRef: `${payment.receiptNumber} · ${listing?.reference || lease.listingId} · ${payment.paymentReference}`,
+    });
+  });
+  res.status(201).json(serializeStateForContext(ctx, nextOrg));
 });
 
 apiGatewayRouter.patch('/sales/client-requests/:id', (req, res) => {

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ScrollView,
+  Alert,
   StyleSheet,
   Text,
   TextInput,
@@ -12,16 +13,17 @@ import * as Sharing from 'expo-sharing';
 import { CheckCircle2, Download, FileText, PenTool, Search, Send, Users } from 'lucide-react-native';
 import type { MobilePalette } from '../theme';
 import type { DocumentItem, MobileErpState } from '../types/mobile';
+import { escapeHtml } from '../utils/html';
 
 interface DocumentsPeerScreenProps {
   palette: MobilePalette;
   erpState: MobileErpState;
   activeMemberId: string;
   activeMemberName: string;
-  onPeerShare: (payload: Record<string, unknown>) => Promise<void>;
-  onPeerAck: (docId: string) => Promise<void>;
-  onEmployeeSign: (docId: string) => Promise<void>;
-  onSubmitAdminForm: (payload: Record<string, unknown>) => Promise<void>;
+  onPeerShare: (payload: Record<string, unknown>) => Promise<boolean>;
+  onPeerAck: (docId: string) => Promise<boolean>;
+  onEmployeeSign: (docId: string) => Promise<boolean>;
+  onSubmitAdminForm: (payload: Record<string, unknown>) => Promise<boolean>;
 }
 
 const MOBILE_ADMIN_FORMS = [
@@ -105,24 +107,33 @@ export const DocumentsPeerScreen: React.FC<DocumentsPeerScreenProps> = ({
   }, [erpState.documents, searchQuery]);
 
   const handleDownloadPdf = async (title: string, reference: string, bodyText: string) => {
-    const html = `
-      <html>
-        <body style="font-family: Arial, sans-serif; padding: 32px; color: #24180f; background: #fffcf1;">
-          <h1 style="margin:0;color:#c2400c;">${erpState.name}</h1>
-          <p style="font-size:12px;color:#706052;">${erpState.structureType} · ${erpState.city} · NIF ${erpState.nif || 'N/A'}</p>
-          <hr/>
-          <h2>${title} (${reference})</h2>
-          <p style="font-size:13px;"><strong>Collaborateur :</strong> ${activeMemberName}</p>
-          <div style="background:#ffffff;border:1px solid #e9e2d4;padding:16px;white-space:pre-line;line-height:1.6;">
-            ${bodyText}
-          </div>
-          <p style="margin-top:32px;font-size:12px;color:#706052;">Généré depuis MisainaHUB Mobile Employé (APK)</p>
-        </body>
-      </html>
-    `;
-    const { uri } = await Print.printToFileAsync({ html });
-    if (await Sharing.isAvailableAsync()) {
+    try {
+      const html = `
+        <html>
+          <body style="font-family: Arial, sans-serif; padding: 32px; color: #24180f; background: #fffcf1;">
+            <h1 style="margin:0;color:#c2400c;">${escapeHtml(erpState.name)}</h1>
+            <p style="font-size:12px;color:#706052;">${escapeHtml(erpState.structureType)} · ${escapeHtml(erpState.city)} · NIF ${escapeHtml(erpState.nif || 'N/A')}</p>
+            <hr/>
+            <h2>${escapeHtml(title)} (${escapeHtml(reference)})</h2>
+            <p style="font-size:13px;"><strong>Collaborateur :</strong> ${escapeHtml(activeMemberName)}</p>
+            <div style="background:#ffffff;border:1px solid #e9e2d4;padding:16px;white-space:pre-line;line-height:1.6;">
+              ${escapeHtml(bodyText)}
+            </div>
+            <p style="margin-top:32px;font-size:12px;color:#706052;">Généré depuis MisainaHUB Mobile Employé (APK)</p>
+          </body>
+        </html>
+      `;
+      const { uri } = await Print.printToFileAsync({ html });
+      if (!(await Sharing.isAvailableAsync())) {
+        Alert.alert('PDF créé', 'Le partage de fichiers n’est pas disponible sur cet appareil.');
+        return;
+      }
       await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: title });
+    } catch (error) {
+      Alert.alert(
+        'Création du PDF impossible',
+        error instanceof Error ? error.message : 'Une erreur inattendue est survenue.'
+      );
     }
   };
 
@@ -131,12 +142,13 @@ export const DocumentsPeerScreen: React.FC<DocumentsPeerScreenProps> = ({
     if (!targetId || !peerTitle.trim() || busy) return;
     setBusy(true);
     try {
-      await onPeerShare({
+      const sent = await onPeerShare({
         recipientMemberId: targetId,
         title: peerTitle.trim(),
         category: 'Échange Collègue',
         summaryContent: peerNote.trim() || 'Document partagé depuis MisainaHUB Mobile.',
       });
+      if (!sent) return;
       setPeerTitle('');
       setPeerNote('');
     } finally {

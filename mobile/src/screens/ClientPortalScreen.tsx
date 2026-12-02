@@ -18,8 +18,8 @@ interface ClientPortalScreenProps {
   palette: MobilePalette;
   erpState: MobileErpState;
   memberId: string;
-  onCreateRequest: (payload: Record<string, unknown>) => Promise<void>;
-  onSubmitPayment: (payload: Record<string, unknown>) => Promise<void>;
+  onCreateRequest: (payload: Record<string, unknown>) => Promise<boolean>;
+  onSubmitPayment: (payload: Record<string, unknown>) => Promise<boolean>;
 }
 
 const PAYMENT_METHODS: PaymentMethod[] = [
@@ -72,13 +72,14 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
     if (!message || busyId) return;
     setBusyId(key);
     try {
-      await onCreateRequest({
+      const created = await onCreateRequest({
         type,
         listingId: listing?.id,
         message,
         desiredDate: requestDates[key] || undefined,
         desiredEndDate: requestEndDates[key] || undefined,
       });
+      if (!created) return;
       setRequestMessages((current) => ({ ...current, [key]: '' }));
       setRequestDates((current) => ({ ...current, [key]: '' }));
       setRequestEndDates((current) => ({ ...current, [key]: '' }));
@@ -93,12 +94,13 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
     if (!reference || amount <= 0 || busyId) return;
     setBusyId(invoiceId);
     try {
-      await onSubmitPayment({
+      const submitted = await onSubmitPayment({
         invoiceId,
         amountMga: amount,
         paymentMethod,
         paymentReference: reference,
       });
+      if (!submitted) return;
       setPaymentReferences((current) => ({ ...current, [invoiceId]: '' }));
       setPaymentAmounts((current) => ({ ...current, [invoiceId]: '' }));
     } finally {

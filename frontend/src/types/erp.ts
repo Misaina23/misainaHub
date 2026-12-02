@@ -425,6 +425,27 @@ export interface RentalLease {
   createdAt: string;
 }
 
+export interface RentalPayment {
+  id: string;
+  receiptNumber: string;
+  leaseId: string;
+  listingId: string;
+  listingTitle: string;
+  listingReference: string;
+  tenantMemberId: string;
+  tenantName: string;
+  rentalStartsAt: string;
+  rentalEndsAt?: string;
+  billingPeriod: RentalLease['billingPeriod'];
+  rentalPriceMga: number;
+  amountMga: number;
+  paymentMethod: Invoice['paymentMethod'];
+  paymentReference: string;
+  paidAt: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
 export interface ClientServiceRequest {
   id: string;
   memberId: string;
@@ -929,6 +950,7 @@ export interface ErpStatePayload {
   invoices: Invoice[];
   rentalListings?: RentalListing[];
   rentalLeases?: RentalLease[];
+  rentalPayments?: RentalPayment[];
   clientServiceRequests?: ClientServiceRequest[];
   clientPaymentSubmissions?: ClientPaymentSubmission[];
   quotes?: SalesQuote[];
