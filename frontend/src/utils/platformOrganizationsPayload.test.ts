@@ -33,15 +33,25 @@ test('parses organization list and subscription alerts', () => {
   );
 });
 
-test('keeps the admin list usable and reports missing legacy alert data', () => {
+test('derives subscription alerts when a legacy server omits the alert list', () => {
   assert.deepEqual(
-    parsePlatformOrganizationsPayload({ organizations: [organization] }),
-    {
-      organizations: [organization],
-      subscriptionAlerts: [],
-      warning: 'Les échéances d’abonnement ne sont pas disponibles dans la réponse du serveur.',
-    }
+    parsePlatformOrganizationsPayload(
+      { organizations: [organization] },
+      new Date('2026-12-02T00:00:00.000Z')
+    ),
+    { organizations: [organization], subscriptionAlerts: [organization] }
   );
+});
+
+test('derives only active organizations with valid dates due within 30 days', () => {
+  const dueLater = { ...organization, id: 'later', subscriptionExpiresAt: '2027-02-01' };
+  const inactive = { ...organization, id: 'inactive', status: 'suspended' as const };
+  const invalidDate = { ...organization, id: 'invalid', subscriptionExpiresAt: 'not-a-date' };
+  const result = parsePlatformOrganizationsPayload(
+    { organizations: [organization, dueLater, inactive, invalidDate] },
+    new Date('2026-12-02T00:00:00.000Z')
+  );
+  assert.deepEqual(result.subscriptionAlerts, [organization]);
 });
 
 test('rejects malformed organizations or alert lists explicitly', () => {

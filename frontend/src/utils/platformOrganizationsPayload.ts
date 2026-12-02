@@ -28,6 +28,25 @@ export interface PlatformOrganizationsPayload {
   warning?: string;
 }
 
+function getSubscriptionAlerts(
+  organizations: PlatformOrganizationSummary[],
+  now: Date
+): PlatformOrganizationSummary[] {
+  const madagascarNow = new Date(now.getTime() + 3 * 60 * 60 * 1000);
+  const horizonDate = new Date(`${madagascarNow.toISOString().slice(0, 10)}T00:00:00.000Z`);
+  horizonDate.setUTCDate(horizonDate.getUTCDate() + 30);
+  const horizon = horizonDate.toISOString().slice(0, 10);
+  return organizations.filter((organization) => {
+    const expiresAt = organization.subscriptionExpiresAt.slice(0, 10);
+    return (
+      organization.status === 'active' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(expiresAt) &&
+      Number.isFinite(Date.parse(`${expiresAt}T00:00:00Z`)) &&
+      expiresAt <= horizon
+    );
+  });
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -48,7 +67,8 @@ function isOrganizationSummary(value: unknown): value is PlatformOrganizationSum
 }
 
 export function parsePlatformOrganizationsPayload(
-  value: unknown
+  value: unknown,
+  now: Date = new Date()
 ): PlatformOrganizationsPayload {
   if (!isRecord(value) || !Array.isArray(value.organizations)) {
     const message = isRecord(value) && typeof value.error === 'string'
@@ -62,8 +82,7 @@ export function parsePlatformOrganizationsPayload(
   if (value.subscriptionAlerts === undefined) {
     return {
       organizations: value.organizations,
-      subscriptionAlerts: [],
-      warning: 'Les échéances d’abonnement ne sont pas disponibles dans la réponse du serveur.',
+      subscriptionAlerts: getSubscriptionAlerts(value.organizations, now),
     };
   }
   if (
