@@ -3,21 +3,26 @@ import { PaginatedTableBody } from './PaginatedTableBody';
 import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
+  BarChart3,
   Bot,
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  FileCheck2,
   HelpCircle,
   Layers,
   Lock,
   Search,
   Send,
+  ShieldCheck,
   Sparkles,
   Table2,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
 import type { BigDataChartSpec, BigDataDataset, ErpStatePayload } from '../types/erp';
+import { buildBigDataPivot, type PivotAggregation } from '../utils/bigdataPivot';
+import { buildBigDataWorkbook } from '../utils/bigdataWorkbook';
 
 interface BigDataAiModuleProps {
   erpState: ErpStatePayload;
@@ -32,6 +37,11 @@ interface BigDataAiModuleProps {
 }
 
 const CHART_PALETTE = ['#c2400c', '#124c2a', '#ef6c22', '#4da46b', '#8c3b16', '#24180f', '#706052'];
+
+function formatPivotValue(value: number, isCurrency: boolean): string {
+  const formatted = value.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+  return isCurrency ? `${formatted} Ar` : formatted;
+}
 
 function renderSemanticBadge(type: string): { label: string; cls: string } {
   switch (type) {
@@ -69,7 +79,10 @@ function renderSemanticBadge(type: string): { label: string; cls: string } {
   }
 }
 
-const DynamicBiChartCard: React.FC<{ chart: BigDataChartSpec }> = ({ chart }) => {
+const DynamicBiChartCard: React.FC<{
+  chart: BigDataChartSpec;
+  aggregationLabel?: string;
+}> = ({ chart, aggregationLabel }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const items = chart.series.slice(0, 10);
 
@@ -102,7 +115,7 @@ const DynamicBiChartCard: React.FC<{ chart: BigDataChartSpec }> = ({ chart }) =>
             : chart.chartType === 'donut'
               ? 'Répartition'
               : 'Comparatif'}{' '}
-          · {chart.aggregation}
+          · {aggregationLabel || chart.aggregation}
         </span>
       </div>
 
@@ -319,7 +332,9 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
 }) => {
   const datasets = erpState.bigDataDatasets || [];
   const [selectedDatasetId, setSelectedDatasetId] = useState<string | null>(null);
-  const [activeSubTab, setActiveSubTab] = useState<'bi' | 'table' | 'schema' | 'qa'>('bi');
+  const [activeSubTab, setActiveSubTab] = useState<
+    'bi' | 'pivot' | 'governance' | 'table' | 'schema' | 'qa'
+  >('bi');
 
   // Upload & local workbook cache (so sheet switching can re-trigger AI ingestion seamlessly)
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -337,6 +352,11 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
 
   // BI Analyst Q&A
   const [qaInput, setQaInput] = useState('');
+  const [pivotRowKey, setPivotRowKey] = useState('');
+  const [pivotColumnKey, setPivotColumnKey] = useState('');
+  const [pivotValueKey, setPivotValueKey] = useState('');
+  const [pivotAggregation, setPivotAggregation] = useState<PivotAggregation>('sum');
+  const [pivotChartType, setPivotChartType] = useState<'bar' | 'line' | 'donut'>('bar');
 
   const activeDataset: BigDataDataset | null = useMemo(() => {
     if (datasets.length === 0) return null;
@@ -406,22 +426,28 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
     if (!overrideQuestion) setQaInput('');
   };
 
-  const handleExportCleanExcel = (ds: BigDataDataset) => {
-    const headers = ds.columns.map((c) => c.cleanLabel);
-    const keys = ds.columns.map((c) => c.cleanKey);
-    const matrix = [
-      headers,
-      ...ds.cleanedRows.map((row) => keys.map((k) => row[k] ?? '')),
-    ];
-    const ws = XLSX.utils.aoa_to_sheet(matrix);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, ds.sheetName.slice(0, 31) || 'Donnees_Propres');
-    const cleanName = ds.fileName.replace(/\.[^.]+$/, '') + '_clean_bi.xlsx';
-    XLSX.writeFile(wb, cleanName);
+  const handleExportCleanExcel = (
+    dataset: BigDataDataset,
+    pivot: typeof pivotResult
+  ) => {
+    const workbook = buildBigDataWorkbook({
+      dataset,
+      pivot,
+      rowKey: effectiveRowKey,
+      valueKey: effectiveValueKey,
+      aggregation: effectivePivotAggregation,
+      chartType: pivotChartType,
+      pivotChart,
+      governanceScore,
+    });
+    const cleanName = dataset.fileName.replace(/\.[^.]+$/, '') + '_clean_bi.xlsx';
+    XLSX.writeFile(workbook, cleanName);
   };
 
   const handleExportCleanCsv = (ds: BigDataDataset) => {
-    const headers = ds.columns.map((c) => `"${c.cleanLabel.replace(/"/g, '""')}"`);
+    const headers = ds.columns.map((column) =>
+      `"${(column.sourceHeader ?? column.originalHeader).replace(/"/g, '""')}"`
+    );
     const keys = ds.columns.map((c) => c.cleanKey);
     const lines = [
       headers.join(';'),
@@ -459,17 +485,108 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
   const currentPage = Math.min(page, totalPages - 1);
   const visibleRows = filteredRows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 
+  const categoryColumns = activeDataset?.columns.filter(
+    (column) => !['currency_amount', 'numeric_metric'].includes(column.semanticType)
+  ) || [];
+  const numericColumns = activeDataset?.columns.filter(
+    (column) => ['currency_amount', 'numeric_metric'].includes(column.semanticType)
+  ) || [];
+  const effectivePivotAggregation =
+    numericColumns.length === 0 &&
+    (pivotAggregation === 'sum' ||
+      pivotAggregation === 'avg' ||
+      pivotAggregation === 'min' ||
+      pivotAggregation === 'max')
+      ? 'count'
+      : pivotAggregation;
+  const pivotValueColumns =
+    effectivePivotAggregation === 'count' || effectivePivotAggregation === 'distinct_count'
+      ? activeDataset?.columns || []
+      : numericColumns;
+  const effectiveRowKey =
+    activeDataset?.columns.some((column) => column.cleanKey === pivotRowKey)
+      ? pivotRowKey
+      : (categoryColumns[0] || activeDataset?.columns[0])?.cleanKey || '';
+  const effectiveValueKey =
+    effectivePivotAggregation === 'count' && !pivotValueKey
+      ? ''
+      : pivotValueColumns.some((column) => column.cleanKey === pivotValueKey)
+        ? pivotValueKey
+        : pivotValueColumns[0]?.cleanKey || '';
+  const effectiveColumnKey =
+    pivotColumnKey && pivotColumnKey !== effectiveRowKey &&
+    activeDataset?.columns.some((column) => column.cleanKey === pivotColumnKey)
+      ? pivotColumnKey
+      : '';
+  const pivotResult = useMemo(
+    () =>
+      activeDataset
+        ? buildBigDataPivot(
+            activeDataset,
+            effectiveRowKey,
+            effectiveColumnKey || null,
+            effectiveValueKey || null,
+            effectivePivotAggregation
+          )
+        : {
+            columnLabels: [],
+            totalColumnCount: 0,
+            rows: [],
+            totalRowCount: 0,
+            grandTotals: [],
+            grandTotal: 0,
+          },
+    [activeDataset, effectiveRowKey, effectiveColumnKey, effectiveValueKey, effectivePivotAggregation]
+  );
+  const pivotChart = useMemo<BigDataChartSpec | null>(() => {
+    if (!activeDataset || pivotResult.rows.length === 0) return null;
+    return {
+      id: `pivot-${activeDataset.id}`,
+      title: `${effectivePivotAggregation.replace('_', ' ')} par ${
+        activeDataset.columns.find((column) => column.cleanKey === effectiveRowKey)?.cleanLabel || 'catégorie'
+      }`,
+      chartType: pivotChartType,
+      groupByColumn: effectiveRowKey,
+      metricColumn: effectiveValueKey || effectiveRowKey,
+      aggregation:
+        effectivePivotAggregation === 'sum' ||
+        effectivePivotAggregation === 'avg' ||
+        effectivePivotAggregation === 'count'
+          ? effectivePivotAggregation
+          : 'count',
+      insight: `Visualisation interactive calculée sur ${activeDataset.qualityReport.cleanedRowsCount.toLocaleString('fr-FR')} lignes nettoyées.`,
+      series: pivotResult.rows.slice(0, 10).map((row) => ({
+        label: row.rowLabel,
+        value: row.total,
+        formattedValue: row.total.toLocaleString('fr-FR'),
+      })),
+    };
+  }, [
+    activeDataset,
+    effectiveRowKey,
+    effectiveValueKey,
+    effectivePivotAggregation,
+    pivotChartType,
+    pivotResult.rows,
+  ]);
+  const governanceScore = useMemo(() => {
+    if (!activeDataset || activeDataset.columns.length === 0) return 0;
+    const cells = activeDataset.columns.length * Math.max(activeDataset.cleanedRows.length, 1);
+    const missing = activeDataset.columns.reduce((sum, column) => sum + column.nullCount, 0);
+    return Math.max(0, Math.round(((cells - Math.min(missing, cells)) / cells) * 100));
+  }, [activeDataset]);
+
   return (
     <div className="space-y-6">
-      {/* Header — Strictly Autonomous AI Data Agent & BI Studio */}
+      {/* Header — Data platform, BI studio and optional AI analyst */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-display text-xl font-bold flex items-center gap-2">
-            <Bot className="w-5 h-5 text-[#c2400c] dark:text-[#ef6c22]" />
-            Agent IA Autonome Big Data &amp; BI
+            <BarChart3 className="w-5 h-5 text-[#c2400c] dark:text-[#ef6c22]" />
+            Big Data, Gouvernance &amp; Business Intelligence
           </h2>
           <p className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-            Importez n’importe quel fichier Excel ou CSV, peu importe le format ou le nom des en-têtes : l’agent IA profile, nettoie, normalise et génère automatiquement votre tableau de bord BI.
+            Pilotez vos indicateurs, explorez vos données, créez des tableaux croisés et contrôlez leur qualité. L’agent IA complète les analyses, mais n’est pas nécessaire pour utiliser la BI.
           </p>
         </div>
 
@@ -489,7 +606,7 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
               className="inline-flex items-center gap-2 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-4 py-2.5 text-xs font-semibold text-[#fefcf4] dark:text-[#1a0b05] cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
               <UploadCloud className={`w-4 h-4 ${isIngesting ? 'animate-bounce' : ''}`} />
-              {isIngesting ? 'Agent IA en cours d’analyse...' : 'Importer Excel / CSV (.xlsx, .xls, .csv)'}
+              {isIngesting ? 'Analyse et préparation des données...' : 'Importer Excel / CSV (.xlsx, .xls, .csv)'}
             </button>
           </div>
         ) : (
@@ -527,13 +644,13 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
           <div className="space-y-1.5 max-w-xl mx-auto">
             <h3 className="font-display text-base sm:text-lg font-bold">
               {isIngesting
-                ? 'L’agent IA autonome analyse et nettoie vos données...'
+                ? 'Profilage, contrôle qualité et préparation BI en cours...'
                 : 'Déposez votre fichier Excel ou CSV brut ici'}
             </h3>
             <p className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393] leading-relaxed">
               {isIngesting
-                ? 'Détection automatique de la ligne d’en-tête, standardisation des dates/montants/textes, suppression des doublons et calcul des graphiques BI en cours.'
-                : 'Peu importe l’ordre ou la langue des colonnes (ventes, paie, stocks, enquêtes MEAL, budgets, listes terrain...), l’agent comprend le schéma tout seul.'}
+                ? 'Détection de l’en-tête, standardisation, contrôle des doublons et calcul des indicateurs en cours.'
+                : 'Import multi-feuilles, profilage statistique hors ligne, indicateurs, visualisations, qualité et gouvernance pour vos ventes, RH, stocks, budgets ou données terrain.'}
             </p>
           </div>
           {!isIngesting && canCreate && (
@@ -643,7 +760,9 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => handleExportCleanExcel(activeDataset)}
+                  onClick={() =>
+                    handleExportCleanExcel(activeDataset, pivotResult)
+                  }
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#c2400c] px-3.5 py-2 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -729,7 +848,9 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
           <div className="flex flex-wrap items-center gap-2 border-b border-[#e9e2d4] dark:border-white/10 pb-3">
             {(
               [
-                { id: 'bi', label: `Tableau de bord BI (${activeDataset.charts.length} graphiques)` },
+                { id: 'bi', label: `Pilotage BI (${activeDataset.charts.length} graphiques)` },
+                { id: 'pivot', label: 'Tableau croisé & visualisations' },
+                { id: 'governance', label: 'Gouvernance & qualité' },
                 { id: 'qa', label: `Analyste IA Q&R (${activeDataset.qaHistory.length})` },
                 { id: 'table', label: `Données nettoyées (${activeDataset.cleanedRows.length} lignes)` },
                 { id: 'schema', label: `Schéma & Règles IA (${activeDataset.columns.length} colonnes)` },
@@ -750,7 +871,7 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
             ))}
           </div>
 
-          {/* TAB 1: DYNAMIC BI DASHBOARD & ANOMALIES */}
+          {/* TAB 1: BI DASHBOARD & ANOMALIES */}
           {activeSubTab === 'bi' && (
             <div className="space-y-6">
               {/* Dynamic KPIs */}
@@ -822,7 +943,282 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
             </div>
           )}
 
-          {/* TAB 2: AI BI ANALYST Q&A */}
+          {/* TAB 2: INTERACTIVE PIVOT TABLES */}
+          {activeSubTab === 'pivot' && (
+            <div className="space-y-5">
+              <section className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4">
+                <div className="flex items-start gap-3">
+                  <Table2 className="mt-0.5 h-5 w-5 shrink-0 text-[#124c2a] dark:text-[#4da46b]" />
+                  <div>
+                    <h4 className="font-display text-base font-bold">Studio de tableaux croisés</h4>
+                    <p className="mt-1 text-xs text-[#706052] dark:text-[#ada393]">
+                      Croisez vos indicateurs par ligne et par colonne, puis changez la mesure sans relancer l’agent IA.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  <label className="space-y-1 text-xs font-semibold">
+                    Lignes
+                    <select
+                      value={effectiveRowKey}
+                      onChange={(event) => setPivotRowKey(event.target.value)}
+                      className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-normal"
+                    >
+                      {(categoryColumns.length ? categoryColumns : activeDataset.columns).map((column) => (
+                        <option key={column.cleanKey} value={column.cleanKey}>{column.cleanLabel}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs font-semibold">
+                    Colonnes (facultatif)
+                    <select
+                      value={effectiveColumnKey}
+                      onChange={(event) => setPivotColumnKey(event.target.value)}
+                      className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-normal"
+                    >
+                      <option value="">Sans sous-catégorie</option>
+                      {activeDataset.columns
+                        .filter((column) => column.cleanKey !== effectiveRowKey)
+                        .map((column) => (
+                          <option key={column.cleanKey} value={column.cleanKey}>{column.cleanLabel}</option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs font-semibold">
+                    Mesure
+                    <select
+                      value={effectiveValueKey}
+                      onChange={(event) => setPivotValueKey(event.target.value)}
+                      className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-normal"
+                    >
+                      {effectivePivotAggregation === 'count' && <option value="">Nombre de lignes</option>}
+                      {pivotValueColumns.map((column) => (
+                        <option key={column.cleanKey} value={column.cleanKey}>{column.cleanLabel}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs font-semibold">
+                    Calcul
+                    <select
+                      value={effectivePivotAggregation}
+                      onChange={(event) => {
+                        const next = event.target.value as PivotAggregation;
+                        setPivotAggregation(next);
+                        if (next === 'count') setPivotValueKey('');
+                      }}
+                      className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-normal"
+                    >
+                      <option value="sum">Somme</option>
+                      <option value="avg">Moyenne</option>
+                      <option value="count">Nombre de lignes</option>
+                      <option value="min">Minimum</option>
+                      <option value="max">Maximum</option>
+                      <option value="distinct_count">Valeurs distinctes</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e9e2d4] dark:border-white/10 pt-4">
+                  <span className="text-xs text-[#706052] dark:text-[#ada393]">
+                    {pivotResult.rows.length.toLocaleString('fr-FR')} groupes · {activeDataset.cleanedRows.length.toLocaleString('fr-FR')} lignes analysées
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="pivot-chart-type" className="text-xs font-semibold">Visualisation</label>
+                    <select
+                      id="pivot-chart-type"
+                      value={pivotChartType}
+                      onChange={(event) => setPivotChartType(event.target.value as 'bar' | 'line' | 'donut')}
+                      className="rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-xs"
+                    >
+                      <option value="bar">Barres</option>
+                      <option value="line">Tendance</option>
+                      <option value="donut">Répartition</option>
+                    </select>
+                  </div>
+                </div>
+
+                {pivotResult.totalColumnCount > pivotResult.columnLabels.length && (
+                  <p className="text-xs text-[#c2400c]">Le tableau croisé affiche les 40 premières sous-catégories sur {pivotResult.totalColumnCount}. Les données nettoyées restent intactes dans l’export.</p>
+                )}
+                {pivotResult.totalRowCount > pivotResult.rows.length && (
+                  <p className="text-xs text-[#c2400c]">Le tableau croisé affiche les 500 premiers groupes sur {pivotResult.totalRowCount} pour rester lisible ; l’export des données nettoyées conserve toutes les lignes analysées.</p>
+                )}
+                <div className="overflow-x-auto rounded-lg border border-[#e9e2d4] dark:border-white/10">
+                  <table className="min-w-full text-xs text-right">
+                    <thead className="bg-[#fcf7e8] dark:bg-[#18120e]">
+                      <tr>
+                        <th className="sticky left-0 bg-[#fcf7e8] dark:bg-[#18120e] px-3 py-2.5 text-left">
+                          {activeDataset.columns.find((column) => column.cleanKey === effectiveRowKey)?.originalHeader}
+                        </th>
+                        {pivotResult.columnLabels.map((label) => (
+                          <th key={label} className="whitespace-nowrap px-3 py-2.5">{label}</th>
+                        ))}
+                        <th className="whitespace-nowrap px-3 py-2.5">Total</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#e9e2d4] dark:divide-white/10">
+                      {pivotResult.rows.map((row) => (
+                        <tr key={row.rowLabel} className="hover:bg-[#fcf7e8]/50 dark:hover:bg-white/[0.02]">
+                          <th className="sticky left-0 bg-white dark:bg-[#1e1712] px-3 py-2 text-left font-medium">{row.rowLabel}</th>
+                          {row.cells.map((value, index) => (
+                            <td key={`${row.rowLabel}-${index}`} className="whitespace-nowrap px-3 py-2 font-mono tabular-nums">
+                              {formatPivotValue(value, activeDataset.columns.find((column) => column.cleanKey === effectiveValueKey)?.semanticType === 'currency_amount')}
+                            </td>
+                          ))}
+                          <td className="whitespace-nowrap px-3 py-2 font-mono font-bold tabular-nums">{formatPivotValue(row.total, activeDataset.columns.find((column) => column.cleanKey === effectiveValueKey)?.semanticType === 'currency_amount')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t-2 border-[#e9e2d4] dark:border-white/15 bg-[#fcf7e8] dark:bg-[#18120e] font-bold">
+                      <tr>
+                        <th className="sticky left-0 bg-[#fcf7e8] dark:bg-[#18120e] px-3 py-2.5 text-left">Total général</th>
+                        {pivotResult.grandTotals.map((value, index) => (
+                          <td key={`grand-${index}`} className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums">
+                            {formatPivotValue(value, activeDataset.columns.find((column) => column.cleanKey === effectiveValueKey)?.semanticType === 'currency_amount')}
+                          </td>
+                        ))}
+                        <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums">
+                          {formatPivotValue(pivotResult.grandTotal, activeDataset.columns.find((column) => column.cleanKey === effectiveValueKey)?.semanticType === 'currency_amount')}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </section>
+
+              {pivotChart && (
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <DynamicBiChartCard
+                    chart={pivotChart}
+                    aggregationLabel={effectivePivotAggregation.replace('_', ' ')}
+                  />
+                  <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5">
+                    <div className="flex items-center gap-2">
+                      <FileCheck2 className="h-4 w-4 text-[#124c2a] dark:text-[#4da46b]" />
+                      <h4 className="font-display text-sm font-bold">Export analytique Excel</h4>
+                    </div>
+                    <p className="mt-2 text-xs leading-relaxed text-[#706052] dark:text-[#ada393]">
+                      L’export crée des feuilles distinctes pour les données nettoyées, le tableau croisé, le tableau de bord, la gouvernance et les sources de graphiques. Les en-têtes d’origine restent dans leur ordre et ne sont pas remplacés par les libellés IA.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleExportCleanExcel(activeDataset, pivotResult)
+                      }
+                      className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#124c2a] px-3.5 py-2 text-xs font-semibold text-white"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Exporter le classeur BI complet
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: DATA GOVERNANCE & QUALITY */}
+          {activeSubTab === 'governance' && (
+            <div className="space-y-5">
+              <section className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <ShieldCheck className="h-6 w-6 text-[#124c2a] dark:text-[#4da46b]" />
+                    <div>
+                      <h4 className="font-display text-base font-bold">Fiche de gouvernance des données</h4>
+                      <p className="mt-1 text-xs text-[#706052] dark:text-[#ada393]">
+                        Profil de complétude, dictionnaire de données, provenance et contrôles qualité.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 px-4 py-2 text-center">
+                    <div className="font-mono text-2xl font-bold text-[#124c2a] dark:text-[#4da46b]">{governanceScore}%</div>
+                    <div className="text-[10px] uppercase tracking-wide text-[#706052] dark:text-[#ada393]">Complétude estimée</div>
+                  </div>
+                </div>
+                <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  {[
+                    ['Source', `${activeDataset.fileName} · ${activeDataset.sheetName}`],
+                    ['En-tête conservé', `Ligne ${activeDataset.qualityReport.headerRowDetected}`],
+                    ['Lignes', `${activeDataset.qualityReport.cleanedRowsCount.toLocaleString('fr-FR')} / ${activeDataset.qualityReport.totalRawRows.toLocaleString('fr-FR')}`],
+                    ['Signaux qualité', String(activeDataset.anomalies.length)],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-lg bg-[#fcf7e8] dark:bg-[#140e0a] p-3">
+                      <div className="text-[10px] uppercase text-[#706052] dark:text-[#ada393]">{label}</div>
+                      <div className="mt-1 break-words text-xs font-semibold">{value}</div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Layers className="h-4 w-4 text-[#c2400c] dark:text-[#ef6c22]" />
+                  <h4 className="font-display text-sm font-bold">Dictionnaire, complétude et unicité par colonne</h4>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="min-w-full text-xs text-left">
+                    <thead>
+                      <tr className="border-b border-[#e9e2d4] dark:border-white/10 text-[#706052] dark:text-[#ada393]">
+                        <th className="py-2.5 pr-3">En-tête d’origine</th>
+                        <th className="py-2.5 pr-3">Type</th>
+                        <th className="py-2.5 pr-3 text-right">Vides</th>
+                        <th className="py-2.5 pr-3 text-right">Complétude</th>
+                        <th className="py-2.5 pr-3 text-right">Uniques</th>
+                        <th className="py-2.5 text-right">Règle</th>
+                      </tr>
+                    </thead>
+                    <PaginatedTableBody columnCount={6} resetKey={`${activeDataset.id}-governance`}>
+                      {activeDataset.columns.map((column) => {
+                        const denominator = Math.max(activeDataset.qualityReport.cleanedRowsCount, 1);
+                        const missing = Math.min(column.nullCount, denominator);
+                        const completeness = Math.round(((denominator - missing) / denominator) * 100);
+                        const badge = renderSemanticBadge(column.semanticType);
+                        return (
+                          <tr key={column.cleanKey} className="border-b border-[#e9e2d4]/70 dark:border-white/5">
+                            <td className="py-2.5 pr-3 font-mono">{column.sourceHeader ?? column.originalHeader}</td>
+                            <td className="py-2.5 pr-3">
+                              <span className={`inline-block rounded px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>{badge.label}</span>
+                            </td>
+                            <td className="py-2.5 pr-3 text-right font-mono">{column.nullCount}</td>
+                            <td className="py-2.5 pr-3 text-right font-mono">{completeness}%</td>
+                            <td className="py-2.5 pr-3 text-right font-mono">{column.uniqueCount}</td>
+                            <td className="py-2.5 text-right text-[#706052] dark:text-[#ada393]">{column.cleaningRule}</td>
+                          </tr>
+                        );
+                      })}
+                    </PaginatedTableBody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
+                <h4 className="font-display text-sm font-bold">Contrôles et actions recommandées</h4>
+                {activeDataset.anomalies.length === 0 ? (
+                  <p className="text-xs text-[#124c2a] dark:text-[#4da46b]">Aucune anomalie statistique majeure détectée sur cet import. Vérifiez tout de même les règles métier avant publication.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {activeDataset.anomalies.map((anomaly, index) => (
+                      <li key={`${anomaly.title}-${index}`} className="rounded-lg border border-[#e9e2d4] dark:border-white/10 p-3">
+                        <div className="flex items-center gap-2 text-xs font-semibold">
+                          <span className={anomaly.severity === 'critical' ? 'text-[#c6001e]' : anomaly.severity === 'warning' ? 'text-[#c2400c] dark:text-[#ef6c22]' : 'text-[#124c2a] dark:text-[#4da46b]'}>
+                            {anomaly.severity === 'critical' ? 'Critique' : anomaly.severity === 'warning' ? 'À vérifier' : 'Information'}
+                          </span>
+                          <span>{anomaly.title}</span>
+                        </div>
+                        <p className="mt-1 text-xs leading-relaxed text-[#706052] dark:text-[#ada393]">{anomaly.detail}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p className="text-[11px] leading-relaxed text-[#706052] dark:text-[#ada393]">
+                  La détection signale les valeurs à contrôler ; elle ne remplace pas la validation métier. Les en-têtes d’origine sont conservés dans le fichier Excel exporté.
+                </p>
+              </section>
+            </div>
+          )}
+
+          {/* TAB 4: AI BI ANALYST Q&A */}
           {activeSubTab === 'qa' && (
             <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-5">
               <div className="space-y-1">
@@ -928,7 +1324,7 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
                     <tr className="border-b border-[#e9e2d4] dark:border-white/10 bg-[#fcf7e8] dark:bg-[#18120e] text-[#706052] dark:text-[#ada393]">
                       {activeDataset.columns.map((col) => (
                         <th key={col.cleanKey} className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                          {col.cleanLabel}
+                          {col.originalHeader}
                         </th>
                       ))}
                     </tr>

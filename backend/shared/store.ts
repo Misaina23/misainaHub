@@ -595,6 +595,7 @@ export interface BigDataReport {
 
 export interface BigDataColumnProfile {
   originalHeader: string;
+  sourceHeader?: string | null;
   cleanKey: string;
   cleanLabel: string;
   semanticType:

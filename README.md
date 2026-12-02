@@ -12,6 +12,8 @@ L’application Expo distingue deux profils : les employés liés à leur dossie
 - `backend/shared/store.ts` : stockage JSON local du gateway, avec écriture atomique.
 - `backend/database/` et `backend/services/` : schémas PostgreSQL et conteneurs de services préparatoires ; ils ne sont pas encore la source de données du gateway.
 
+Le module **Big Data & BI** combine un profilage statistique hors ligne, l’agent Gemini facultatif, un tableau de bord KPI, des tableaux croisés configurables, des visualisations et une fiche de gouvernance/qualité. L’export Excel produit des feuilles distinctes pour les données nettoyées, le tableau croisé, le tableau de bord, la gouvernance et les données de graphiques ; les en-têtes originaux sont conservés dans la feuille nettoyée.
+
 Le gateway doit fonctionner avec **une seule instance** : le stockage JSON local ne gère pas les écritures concurrentes entre plusieurs instances. Docker persiste le fichier dans le volume `misainahub_data`. Prévoir des sauvegardes de ce volume ; pour un déploiement multi-instance, migrer d’abord le stockage vers PostgreSQL.
 
 ## Démarrage local

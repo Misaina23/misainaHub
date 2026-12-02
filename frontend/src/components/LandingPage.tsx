@@ -831,12 +831,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       {/* Quiet Footer with DM Animated Logo (icon only) */}
       <footer className="bg-[#fcf7e8] dark:bg-[#0f0a07] py-12">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-8">
-          <div className="space-y-3">
+          <div>
             <MhubLogo size={30} />
-            <p className="text-xs text-[#706052] dark:text-[#ada393] max-w-sm">
-              Plateforme ERP tout-en-un pour les entreprises et associations de Madagascar : paie conforme, RH,
-              ventes, Big Data BI, signature de documents et entraide.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-6 text-xs text-[#706052] dark:text-[#ada393]">
@@ -858,7 +854,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
           </div>
 
-          <div className="flex flex-col items-start md:items-end gap-2">
+          <div className="flex items-center gap-3">
             <DevMisainaLogo size={34} />
             <div className="text-[11px] text-[#706052] dark:text-[#ada393]">
               © 2026 MisainaHUB

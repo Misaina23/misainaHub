@@ -641,9 +641,11 @@ Ta mission autonome :
 
   for (let colIdx = 0; colIdx < width; colIdx++) {
     const rawHeaderCell = headerRow[colIdx];
+    const sourceHeader =
+      rawHeaderCell !== null && rawHeaderCell !== undefined ? String(rawHeaderCell) : null;
     const origHeader =
-      rawHeaderCell !== null && rawHeaderCell !== undefined && String(rawHeaderCell).trim() !== ''
-        ? String(rawHeaderCell).trim()
+      sourceHeader !== null && sourceHeader.trim() !== ''
+        ? sourceHeader
         : `Colonne ${colIdx + 1}`;
 
     const aiCol = aiColByIdx.get(colIdx);
@@ -658,6 +660,7 @@ Ta mission autonome :
     colProfiles.push({
       originalIndex: colIdx,
       originalHeader: origHeader,
+      sourceHeader,
       cleanKey,
       cleanLabel: aiCol?.cleanLabel?.trim() || origHeader,
       semanticType,
@@ -698,7 +701,6 @@ Ta mission autonome :
 
       if (isMissingCell(rawVal)) {
         cleanObj[col.cleanKey] = null;
-        col.nullCount++;
         if (rawStr !== '') {
           missingValuesHandled++;
           cellsNormalized++;
@@ -715,7 +717,6 @@ Ta mission autonome :
           if (String(num) !== rawStr) rowChanged++;
         } else {
           normalized = null;
-          col.nullCount++;
           missingValuesHandled++;
           rowChanged++;
         }
@@ -734,9 +735,6 @@ Ta mission autonome :
       }
 
       cleanObj[col.cleanKey] = normalized;
-      if (normalized !== null) {
-        uniqueSets.get(col.cleanKey)!.add(String(normalized));
-      }
     }
 
     const sig = JSON.stringify(cleanObj);
@@ -747,6 +745,14 @@ Ta mission autonome :
     seenSignatures.add(sig);
     cellsNormalized += rowChanged;
     cleanedRows.push(cleanObj);
+    for (const col of colProfiles) {
+      const value = cleanObj[col.cleanKey];
+      if (value === null || value === undefined || value === '') {
+        col.nullCount++;
+      } else {
+        uniqueSets.get(col.cleanKey)!.add(String(value));
+      }
+    }
   }
 
   for (const col of colProfiles) {
