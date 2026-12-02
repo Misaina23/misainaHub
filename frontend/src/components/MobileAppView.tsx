@@ -87,7 +87,7 @@ interface MobileAppViewProps {
     enabledModules: ErpModuleKey[];
   }) => Promise<void>;
   onLogout: () => void;
-  onApiMutate: (url: string, method: 'POST' | 'PATCH', body: Record<string, unknown>) => Promise<void>;
+  onApiMutate: (url: string, method: 'POST' | 'PATCH' | 'DELETE', body: Record<string, unknown>) => Promise<void>;
   apiError: string | null;
 }
 
@@ -380,10 +380,10 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
   const runMutation = async (
     key: string,
     url: string,
-    method: 'POST' | 'PATCH',
+    method: 'POST' | 'PATCH' | 'DELETE',
     body: Record<string, unknown>,
     successText?: string
-  ) => {
+  ): Promise<boolean> => {
     setBusyKey(key);
     setActionMsg(null);
     try {
@@ -391,6 +391,10 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
       if (successText) {
         setActionMsg(successText);
       }
+      return true;
+    } catch {
+      // handleApiMutate already set apiError banner in App.tsx.
+      return false;
     } finally {
       setBusyKey(null);
     }
@@ -597,7 +601,7 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
         roleId: newMemberRole,
       },
       `${newMemberName.trim()} ajouté dans votre espace mobile.`
-    );
+    ).catch(() => undefined);
     if (newMemberRole === 'role-employee') {
       await onApiMutate('/api/v1/hr/employees', 'POST', {
         fullName: newMemberName.trim(),
@@ -1275,7 +1279,8 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                                 reason: leaveReason.trim() || 'Demande depuis MisainaHUB Mobile',
                               },
                               'Demande de congé envoyée aux RH.'
-                            ).then(() => {
+                            ).then((ok) => {
+                              if (!ok) return;
                               setShowLeaveForm(false);
                               setLeaveReason('');
                               setLeaveInterim('');
@@ -1672,7 +1677,8 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                                       peerNote.trim() || 'Document partagé depuis MisainaHUB Mobile.',
                                   },
                                   'Document transmis au collègue.'
-                                ).then(() => {
+                                ).then((ok) => {
+                                  if (!ok) return;
                                   setPeerTitle('');
                                   setPeerNote('');
                                 });
@@ -2005,7 +2011,8 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
                                 agenda: mtgAgenda.trim(),
                               },
                               'Convocation réunion envoyée.'
-                            ).then(() => {
+                            ).then((ok) => {
+                              if (!ok) return;
                               setMtgTitle('');
                               setMtgAgenda('');
                               setShowNewMeeting(false);

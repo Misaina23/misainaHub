@@ -31,6 +31,8 @@ export interface ParsedSpreadsheetGrid {
   sheetName: string;
   availableSheets: string[];
   rows: Array<Array<string | number | boolean | null>>;
+  columnsTruncated: boolean;
+  maxColumnCount: number;
 }
 
 export function parseExcelBuffer(
@@ -73,6 +75,8 @@ export function parseExcelBuffer(
 
   const nonEmptyRows: Array<Array<string | number | boolean | null>> = [];
   let maxCols = 0;
+  let columnsTruncated = false;
+  const MAX_COLUMNS = 50;
 
   for (const row of rawRows) {
     if (!Array.isArray(row)) continue;
@@ -85,7 +89,8 @@ export function parseExcelBuffer(
       }
     }
     if (lastNonEmpty >= 0) {
-      const trimmedRow = row.slice(0, Math.min(lastNonEmpty + 1, 50));
+      if (lastNonEmpty + 1 > MAX_COLUMNS) columnsTruncated = true;
+      const trimmedRow = row.slice(0, Math.min(lastNonEmpty + 1, MAX_COLUMNS));
       maxCols = Math.max(maxCols, trimmedRow.length);
       nonEmptyRows.push(trimmedRow);
     }
@@ -107,6 +112,8 @@ export function parseExcelBuffer(
     sheetName,
     availableSheets,
     rows: normalizedGrid,
+    columnsTruncated,
+    maxColumnCount: maxCols,
   };
 }
 
@@ -254,16 +261,36 @@ function parseSmartBoolean(val: unknown): boolean | null {
   return null;
 }
 
+function isNumericLikeCell(val: unknown): boolean {
+  if (typeof val === 'number') return Number.isFinite(val);
+  if (isMissingCell(val)) return false;
+  return /^[\s\d.,()+\-€$%]+$/.test(String(val)) && /\d/.test(String(val));
+}
+
 function isSummaryTotalRow(row: Array<string | number | boolean | null>): boolean {
-  for (const cell of row) {
+  const totalRe =
+    /^(total(\s+g[eé]n[eé]ral)?|sous[-\s]?total|grand\s+total|somme|moyenne\s+g[eé]n[eé]rale)$/i;
+  const matches: number[] = [];
+  for (let i = 0; i < row.length; i++) {
+    const cell = row[i];
     if (cell === null || cell === undefined) continue;
     const s = String(cell).trim();
     if (!s) continue;
-    return /^(total(\s+g[eé]n[eé]ral)?|sous[-\s]?total|grand\s+total|somme|moyenne\s+g[eé]n[eé]rale)$/i.test(
-      s
-    );
+    if (totalRe.test(s)) matches.push(i);
   }
-  return false;
+  if (matches.length === 0) return false;
+
+  // A single "Total" label sitting in the first column while other descriptive
+  // (non-numeric) cells carry real data is a genuine record (e.g. a client
+  // literally named "Total"), not a summary row — keep it.
+  const onlyFirstColumn = matches.length === 1 && matches[0] === 0;
+  if (onlyFirstColumn) {
+    const hasOtherTextData = row.some(
+      (cell, i) => i !== 0 && !isMissingCell(cell) && !isNumericLikeCell(cell)
+    );
+    if (hasOtherTextData) return false;
+  }
+  return true;
 }
 
 function formatMetricValue(
@@ -326,6 +353,116 @@ const VALID_SEMANTIC_TYPES: BigDataColumnProfile['semanticType'][] = [
   'text',
 ];
 
+function inferSemanticType(header: string, sampleValues: unknown[]): BigDataColumnProfile['semanticType'] {
+  const h = header
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const nonEmpty = sampleValues.filter((v) => !isMissingCell(v));
+  const numericCount = nonEmpty.filter((v) => isNumericLikeCell(v)).length;
+  const numericRatio = nonEmpty.length > 0 ? numericCount / nonEmpty.length : 0;
+
+  if (/(date|jour|mois|annee|periode|period|timestamp|le\b|la date)/.test(h)) return 'date';
+  if (/(montant|prix|amount|cost|cout|budget|revenu|recette|depense|charge|valeur|salaire|solde|treasury|mga|\bar\b|ariary)/.test(h))
+    return 'currency_amount';
+  if (/(%|pourcent|percent|taux|rate|marge)/.test(h)) return 'numeric_metric';
+  if (/(quantite|quantit|nombre|number|count|\bnb\b|participants|unite|unit|stock|qte)/.test(h)) return 'numeric_metric';
+  if (/(matricule|\bid\b|code|ref|reference|numero|num|sk[u]?|cin|nif|stat)/.test(h)) return 'identifier';
+  if (/(ville|region|zone|lieu|location|district|pays|country|adresse)/.test(h)) return 'location';
+  if (/(oui|non|boolean|actif|paye|payee|valide|statut actif)/.test(h) && numericRatio < 0.5) return 'boolean';
+
+  if (numericRatio >= 0.8) return 'numeric_metric';
+  const distinct = new Set(nonEmpty.map((v) => String(v).trim().toLowerCase())).size;
+  if (nonEmpty.length > 0 && distinct <= Math.max(2, Math.floor(nonEmpty.length * 0.3))) return 'category';
+  if (/(nom|name|client|fournisseur|beneficiaire|employe|projet|title|intitule)/.test(h)) return 'entity_name';
+  return 'text';
+}
+
+// Deterministic offline profiling plan used when the Gemini API is unavailable
+// (missing/invalid key, quota exceeded, 503...). Keeps the local BI engine fully
+// functional instead of blocking the whole ingestion.
+function buildLocalPlan(rows: Array<Array<string | number | boolean | null>>): AiSchemaPlan {
+  const headerRowIndex = 0;
+  const headerRow = rows[0] || [];
+  const width = headerRow.length;
+  const dataSample = rows.slice(1, 31);
+  const usedKeys = new Set<string>();
+
+  const columns: AiSchemaPlan['columns'] = [];
+  for (let i = 0; i < width; i++) {
+    const rawHeader = headerRow[i];
+    const origHeader =
+      rawHeader !== null && rawHeader !== undefined && String(rawHeader).trim() !== ''
+        ? String(rawHeader).trim()
+        : `Colonne ${i + 1}`;
+    const cleanKey = sanitizeSnakeKey(origHeader, i, usedKeys);
+    const sample = dataSample.map((r) => r[i]);
+    const semanticType = inferSemanticType(origHeader, sample);
+    columns.push({
+      originalIndex: i,
+      cleanKey,
+      cleanLabel: origHeader,
+      semanticType,
+      cleaningRule: 'Normalisation standard (offline)',
+    });
+  }
+
+  const recommendedKpis: AiSchemaPlan['recommendedKpis'] = [];
+  const numericCols = columns.filter(
+    (c) => c.semanticType === 'currency_amount' || c.semanticType === 'numeric_metric'
+  );
+  for (const col of numericCols.slice(0, 3)) {
+    recommendedKpis.push({
+      label: `Total ${col.cleanLabel}`,
+      columnKey: col.cleanKey,
+      aggregation: 'sum',
+      format: col.semanticType === 'currency_amount' ? 'currency_mga' : 'number',
+      subtitle: 'Somme calculée hors ligne',
+    });
+  }
+  if (recommendedKpis.length === 0 && columns[0]) {
+    recommendedKpis.push({
+      label: 'Lignes exploitables',
+      columnKey: columns[0].cleanKey,
+      aggregation: 'count',
+      format: 'number',
+      subtitle: 'Comptage hors ligne',
+    });
+  }
+
+  const catCol =
+    columns.find((c) => ['category', 'location', 'entity_name'].includes(c.semanticType)) || columns[0];
+  const recommendedCharts: AiSchemaPlan['recommendedCharts'] = [];
+  if (catCol) {
+    const metric = numericCols[0];
+    recommendedCharts.push({
+      title: metric ? `${metric.cleanLabel} par ${catCol.cleanLabel}` : `Répartition par ${catCol.cleanLabel}`,
+      chartType: 'bar',
+      groupByColumn: catCol.cleanKey,
+      metricColumn: metric ? metric.cleanKey : catCol.cleanKey,
+      aggregation: metric ? 'sum' : 'count',
+      insight: 'Graphique généré par le moteur statistique local (repli sans IA).',
+    });
+  }
+
+  return {
+    headerRowIndex,
+    domain: 'Analyse Multi-Domaines (mode local)',
+    executiveSummary: `Fichier analysé par le moteur statistique local (l’agent IA Gemini est indisponible). ${rows.length} lignes non vides, ${width} colonnes typées par heuristique.`,
+    columns,
+    recommendedKpis,
+    recommendedCharts,
+    aiObservations: [
+      {
+        severity: 'info',
+        title: 'Mode local (repli sans IA)',
+        detail:
+          'La clé GEMINI_API_KEY est absente/invalide ou le quota est dépassé. Le nettoyage, les KPI et les graphiques sont calculés de façon déterministe sans appel réseau.',
+      },
+    ],
+  };
+}
+
 export async function runAutonomousBigDataAgent(params: {
   fileName: string;
   sheetName: string;
@@ -333,9 +470,15 @@ export async function runAutonomousBigDataAgent(params: {
   rows: Array<Array<string | number | boolean | null>>;
   uploadedBy: string;
   orgName: string;
+  columnsTruncated?: boolean;
+  maxColumnCount?: number;
 }): Promise<BigDataDatasetRecord> {
   const { fileName, sheetName, availableSheets, rows, uploadedBy, orgName } = params;
-  const ai = getGeminiClient();
+
+  let plan: AiSchemaPlan;
+  let usedFallback = false;
+  try {
+    const ai = getGeminiClient();
 
   const sampleRowCount = Math.min(rows.length, 30);
   const sampleLines = rows.slice(0, sampleRowCount).map((row, idx) => {
@@ -473,12 +616,11 @@ Ta mission autonome :
   if (!rawJsonText) {
     throw new Error('Réponse vide reçue de Gemini lors de l’analyse du fichier.');
   }
-
-  let plan: AiSchemaPlan;
-  try {
-    plan = JSON.parse(rawJsonText) as AiSchemaPlan;
+  plan = JSON.parse(rawJsonText) as AiSchemaPlan;
   } catch {
-    throw new Error('Le plan de profilage retourné par l’agent IA n’est pas un JSON valide.');
+    // Gemini unavailable (no/invalid key, quota, 503...) -> deterministic local engine.
+    plan = buildLocalPlan(rows);
+    usedFallback = true;
   }
 
   const maxHeaderIndex = Math.max(0, Math.min(rows.length - 2, Number(plan.headerRowIndex || 0)));
@@ -825,6 +967,22 @@ Ta mission autonome :
   }
 
   const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const MAX_STORED_ROWS = 1500;
+  const rowsTruncated = Math.max(0, cleanedRows.length - MAX_STORED_ROWS);
+  if (rowsTruncated > 0) {
+    anomalies.push({
+      severity: 'warning',
+      title: `Troncature de ${rowsTruncated} ligne(s) au-delà de ${MAX_STORED_ROWS}`,
+      detail: `Seules les ${MAX_STORED_ROWS} premières lignes nettoyées sont conservées pour l’export et le Q&A. Les ${rowsTruncated} ligne(s) restante(s) ne sont pas exploitables dans cet espace.`,
+    });
+  }
+  if (params.columnsTruncated) {
+    anomalies.push({
+      severity: 'warning',
+      title: 'Colonnes tronquées à 50',
+      detail: `Le fichier dépasse 50 colonnes ; seules les 50 premières (${params.maxColumnCount ?? 50} détectées) ont été analysées.`,
+    });
+  }
   const agentSteps: BigDataAgentStep[] = [
     {
       stepNumber: 1,
@@ -835,8 +993,10 @@ Ta mission autonome :
     {
       stepNumber: 2,
       agentPhase: 'Profilage IA',
-      status: 'completed',
-      detail: `En-tête détecté à la ligne ${maxHeaderIndex + 1} · Domaine : ${plan.domain} · ${finalColumns.length} colonnes typées par Gemini.`,
+      status: usedFallback ? 'warning' : 'completed',
+      detail: usedFallback
+        ? `En-tête détecté à la ligne ${maxHeaderIndex + 1} · Domaine : ${plan.domain} · ${finalColumns.length} colonnes typées par le moteur local (repli sans IA).`
+        : `En-tête détecté à la ligne ${maxHeaderIndex + 1} · Domaine : ${plan.domain} · ${finalColumns.length} colonnes typées par Gemini.`,
     },
     {
       stepNumber: 3,
@@ -870,12 +1030,13 @@ Ta mission autonome :
       cellsNormalized,
       missingValuesHandled,
       headerRowDetected: maxHeaderIndex + 1,
+      rowsTruncated,
     },
     anomalies: anomalies.slice(0, 8),
     columns: finalColumns,
     kpis,
     charts,
-    cleanedRows: cleanedRows.slice(0, 1500),
+    cleanedRows: cleanedRows.slice(0, MAX_STORED_ROWS),
     qaHistory: [],
   };
 }
@@ -886,7 +1047,6 @@ export async function askBigDataDatasetAnalyst(params: {
   orgName: string;
 }): Promise<string> {
   const { dataset, question, orgName } = params;
-  const ai = getGeminiClient();
 
   // Compute exact column stats across all stored cleanedRows so the AI can answer quantitatively
   const colStats = dataset.columns.map((col) => {
@@ -960,17 +1120,51 @@ Consignes :
 - Si la donnée demandée n'existe pas dans ce fichier, dis-le honnêtement sans inventer.
 - Termine si pertinent par une courte recommandation opérationnelle ou alerte qualité.`;
 
-  const response = await ai.models.generateContent({
-    model: GEMINI_MODEL,
-    contents: prompt,
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-    },
-  });
+  try {
+    const ai = getGeminiClient();
+    const response = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
 
-  const text = response.text?.trim();
-  if (!text) {
-    throw new Error('L’agent IA n’a pas retourné de réponse.');
+    const text = response.text?.trim();
+    if (!text) {
+      throw new Error('L’agent IA n’a pas retourné de réponse.');
+    }
+    return text;
+  } catch {
+    // Deterministic local answer when Gemini is unavailable.
+    const lines: string[] = [];
+    lines.push(
+      `Analyse locale (repli sans IA) du fichier "${dataset.fileName}" (${dataset.sheetName}) pour ${orgName}.`
+    );
+    lines.push('');
+    lines.push(`Lignes nettoyées : ${dataset.qualityReport.cleanedRowsCount}.`);
+    if (dataset.kpis.length > 0) {
+      lines.push('Indicateurs clés :');
+      for (const k of dataset.kpis) {
+        lines.push(`- ${k.label} : ${k.valueFormatted} (${k.subtitle})`);
+      }
+    }
+    lines.push('');
+    lines.push('Statistiques par colonne :');
+    lines.push(colStats.join('\n'));
+    if (matchedRows.length > 0) {
+      lines.push('');
+      lines.push(
+        `${matchedRows.length} ligne(s) correspondent aux mots-clés de la question (échantillon joint ci-dessus).`
+      );
+    } else {
+      lines.push('');
+      lines.push('Aucune ligne ne correspond directement aux mots-clés de la question.');
+    }
+    lines.push('');
+    lines.push(
+      'La réponse détaillée en langage naturel nécessite une clé GEMINI_API_KEY valide ; les chiffres ci-dessus restent exacts.'
+    );
+    return lines.join('\n');
   }
-  return text;
 }

@@ -166,6 +166,7 @@ export interface BigDataDataset {
     cellsNormalized: number;
     missingValuesHandled: number;
     headerRowDetected: number;
+    rowsTruncated?: number;
   };
   anomalies: Array<{
     severity: 'info' | 'warning' | 'critical';
@@ -590,6 +591,7 @@ export interface MealActivityReport {
   status: 'Soumis' | 'Validé MEAL' | 'Visé Direction';
   linkedDocumentId?: string;
   linkedDocumentRef?: string;
+  mealSynced?: boolean;
 }
 
 export interface KanbanTask {
