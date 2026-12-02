@@ -3,6 +3,8 @@ import { PaginatedTableBody } from './PaginatedTableBody';
 import {
   ArrowDownRight,
   ArrowUpRight,
+  AlertTriangle,
+  CalendarDays,
   CheckCircle2,
   CreditCard,
   FileSignature,
@@ -23,6 +25,7 @@ import type {
   LegalContractKind,
 } from '../types/erp';
 import { formatMga } from '../utils/madagascarTax';
+import { buildFinanceCsv } from '../utils/financeCsv';
 import { computeIndicatorProgress } from './ProjectsMealModule';
 
 interface FinanceLegalModuleProps {
@@ -41,7 +44,7 @@ interface FinanceLegalModuleProps {
   onNavigateSection: (section: 'projects' | 'documents') => void;
 }
 
-type FinanceTab = 'fundings' | 'expenses' | 'legal' | 'audit';
+type FinanceTab = 'fundings' | 'expenses' | 'legal' | 'compliance' | 'audit';
 
 const FUNDING_TYPES: FundingType[] = [
   'Bailleur ONG',
@@ -80,6 +83,8 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
   onNavigateSection,
 }) => {
   const [activeTab, setActiveTab] = useState<FinanceTab>('fundings');
+  const [nifExpiresAt, setNifExpiresAt] = useState(erpState.nifExpiresAt || '');
+  const [statExpiresAt, setStatExpiresAt] = useState(erpState.statExpiresAt || '');
 
   const defaultFundingType: FundingType =
     erpState.structureType === 'ONG' || erpState.structureType === 'Association'
@@ -337,6 +342,92 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
     setShowContractForm(false);
   };
 
+  const saveComplianceDates = async (event: React.FormEvent) => {
+    event.preventDefault();
+    await onRunAction('save-compliance-dates', '/api/v1/organization/compliance', 'PATCH', {
+      nifExpiresAt,
+      statExpiresAt,
+    });
+  };
+
+  const exportFinanceCsv = () => {
+    const rows: Array<Array<string | number | null | undefined>> = [
+      [
+        'Type',
+        'Référence',
+        'Date',
+        'Libellé',
+        'Tiers',
+        'Catégorie',
+        'Compte indicatif',
+        'Montant prévu / engagé (MGA)',
+        'Montant reçu / payé (MGA)',
+        'Statut',
+        'Projet',
+        'Référence liée',
+      ],
+      ...fundings.map((funding) => [
+        'Financement',
+        funding.reference,
+        funding.endDate,
+        funding.title,
+        funding.donorOrSource,
+        funding.fundingType,
+        '',
+        funding.pledgedAmountMga,
+        funding.receivedAmountMga,
+        funding.receivedAmountMga >= funding.pledgedAmountMga ? 'Reçu' : 'Partiellement reçu',
+        funding.projectName,
+        funding.paymentReference,
+      ]),
+      ...expenses.map((expense) => [
+        'Dépense',
+        expense.reference,
+        expense.expenseDate,
+        expense.label,
+        expense.beneficiary,
+        expense.category,
+        expense.pcgAccount,
+        expense.status === 'Engagée' ? expense.amountMga : '',
+        expense.status === 'Payée' ? expense.amountMga : '',
+        expense.status,
+        expense.projectName,
+        expense.purchaseOrderId
+          ? (erpState.purchaseOrders || []).find((order) => order.id === expense.purchaseOrderId)?.reference
+          : expense.legalContractRef || expense.paymentReference,
+      ]),
+    ];
+    const blob = new Blob([`\uFEFF${buildFinanceCsv(rows)}`], {
+      type: 'text/csv;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `misainahub-finance-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const complianceStatus = (date: string) => {
+    if (!date) return { label: 'Date non renseignée', tone: 'neutral' as const };
+    const [year, month, day] = date.split('-').map(Number);
+    const expiry = Date.UTC(year, month - 1, day);
+    const todayDate = new Date();
+    const today = Date.UTC(
+      todayDate.getFullYear(),
+      todayDate.getMonth(),
+      todayDate.getDate()
+    );
+    const daysRemaining = Math.ceil((expiry - today) / 86_400_000);
+    if (daysRemaining < 0) {
+      return { label: `Expiré depuis ${Math.abs(daysRemaining)} jour(s)`, tone: 'critical' as const };
+    }
+    if (daysRemaining <= 90) {
+      return { label: daysRemaining === 0 ? 'Expire aujourd’hui' : `Expire dans ${daysRemaining} jour(s)`, tone: 'warning' as const };
+    }
+    return { label: `Échéance le ${date}`, tone: 'valid' as const };
+  };
+
   return (
     <div className="space-y-6">
       <datalist id="misainahub-meal-projects">
@@ -349,14 +440,23 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h2 className="font-display text-xl font-bold">
-            Finance PCG 2005, Subventions, Juridique &amp; Audit
+            Finance, Subventions, Juridique &amp; Audit
           </h2>
           <p className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-            Financements bailleurs ONG, dons, subventions publiques, suivi budgétaire MEAL et contrats prestataires/partenaires en Ariary pour {erpState.name}.
+            Suivi des financements et dépenses en Ariary, budgets bailleurs/projets, contrats, échéances administratives et audit pour {erpState.name}.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {(activeTab === 'fundings' || activeTab === 'expenses') && (
+            <button
+              type="button"
+              onClick={exportFinanceCsv}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#e9e2d4] dark:border-white/15 px-3.5 py-2 text-xs font-semibold cursor-pointer"
+            >
+              Exporter les données financières (CSV)
+            </button>
+          )}
           {canCreate && activeTab === 'fundings' && (
             <button
               type="button"
@@ -458,6 +558,7 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
             { id: 'fundings', label: 'Financements, Dons & Recettes', icon: Landmark },
             { id: 'expenses', label: 'Dépenses & Suivi Bailleur / MEAL', icon: Receipt },
             { id: 'legal', label: 'Juridique (Prestataires & Partenaires)', icon: Scale },
+            { id: 'compliance', label: 'Conformité NIF / STAT', icon: CalendarDays },
             { id: 'audit', label: 'Journal d’audit', icon: ShieldCheck },
           ] as const
         ).map((tab) => {
@@ -723,7 +824,7 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-base font-bold flex items-center gap-2">
                 <CreditCard className="w-4 h-4 text-[#124c2a] dark:text-[#4da46b]" />
-                Journal des Recettes Ariary (PCG 2005 · Ventes &amp; Entraide)
+                Factures encaissées (Ventes &amp; Entraide)
               </h3>
               <span className="font-mono text-sm font-bold text-[#124c2a] dark:text-[#4da46b] tabular-nums">
                 Total facturé encaissé : {formatMga(financeMetrics.paidInvoices)}
@@ -994,8 +1095,11 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
           <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4">
             <h3 className="font-display text-base font-bold flex items-center gap-2">
               <Receipt className="w-4 h-4 text-[#c2400c] dark:text-[#ef6c22]" />
-              Journal des Dépenses &amp; Paiements Prestataires (PCG 2005)
+              Suivi des dépenses &amp; paiements prestataires
             </h3>
+            <p className="text-[11px] text-[#706052] dark:text-[#ada393]">
+              Les codes de compte affichés sont indicatifs. Ce suivi et son export ne constituent ni un Grand Livre PCG complet ni une déclaration fiscale.
+            </p>
             {expenses.length === 0 ? (
               <p className="text-xs text-[#706052] dark:text-[#ada393]">
                 Aucune dépense ou paiement prestataire enregistré dans cet espace.
@@ -1018,7 +1122,7 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
                         <td className="py-2.5 font-mono text-xs font-semibold">
                           <div>{exp.reference}</div>
                           <div className="text-[11px] text-[#706052] dark:text-[#ada393]">
-                            PCG {exp.pcgAccount} · {exp.expenseDate}
+                            Compte indicatif {exp.pcgAccount} · {exp.expenseDate}
                           </div>
                         </td>
                         <td className="py-2.5">
@@ -1353,7 +1457,89 @@ export const FinanceLegalModule: React.FC<FinanceLegalModuleProps> = ({
         </div>
       )}
 
-      {/* TAB 4: AUDIT TRAIL */}
+      {activeTab === 'compliance' && (
+        <div className="space-y-5">
+          <section className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <CalendarDays className="mt-0.5 h-5 w-5 shrink-0 text-[#c2400c] dark:text-[#ef6c22]" />
+              <div>
+                <h3 className="font-display text-base font-bold">Échéances administratives de l’organisation</h3>
+                <p className="mt-1 text-xs text-[#706052] dark:text-[#ada393]">
+                  Enregistrez les dates d’expiration déclarées de votre NIF et de votre STAT. MisainaHUB signale ici les échéances dépassées ou proches (90 jours) ; ces rappels sont indicatifs et ne remplacent pas une vérification auprès des administrations.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={saveComplianceDates} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {([
+                  {
+                    key: 'nif',
+                    label: 'NIF',
+                    identifier: erpState.nif,
+                    value: nifExpiresAt,
+                    setValue: setNifExpiresAt,
+                  },
+                  {
+                    key: 'stat',
+                    label: 'STAT',
+                    identifier: erpState.stat,
+                    value: statExpiresAt,
+                    setValue: setStatExpiresAt,
+                  },
+                ] as const).map((document) => {
+                  const status = complianceStatus(document.value);
+                  return (
+                    <label
+                      key={document.key}
+                      className="rounded-lg border border-[#e9e2d4] dark:border-white/10 bg-[#fcf7e8] dark:bg-[#18120e] p-4 text-xs"
+                    >
+                      <span className="font-bold">{document.label}</span>
+                      <span className="ml-2 font-mono text-[#706052] dark:text-[#ada393]">
+                        {document.identifier || 'Numéro non renseigné'}
+                      </span>
+                      <input
+                        type="date"
+                        value={document.value}
+                        disabled={!canUpdate}
+                        onChange={(event) => document.setValue(event.target.value)}
+                        className="mt-2 block w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#140e0a] px-3 py-2 disabled:opacity-60"
+                      />
+                      <span
+                        className={`mt-2 inline-flex items-center gap-1 font-semibold ${
+                          status.tone === 'critical'
+                            ? 'text-[#c6001e]'
+                            : status.tone === 'warning'
+                              ? 'text-[#9a4f00] dark:text-[#ffb15c]'
+                              : status.tone === 'valid'
+                                ? 'text-[#124c2a] dark:text-[#4da46b]'
+                                : 'text-[#706052] dark:text-[#ada393]'
+                        }`}
+                      >
+                        {(status.tone === 'critical' || status.tone === 'warning') && (
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                        )}
+                        {status.label}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              {canUpdate && (
+                <button
+                  type="submit"
+                  disabled={busyAction === 'save-compliance-dates'}
+                  className="rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-4 py-2 text-xs font-semibold text-[#fefcf4] dark:text-[#1a0b05] cursor-pointer disabled:opacity-50"
+                >
+                  {busyAction === 'save-compliance-dates' ? 'Enregistrement…' : 'Enregistrer les échéances'}
+                </button>
+              )}
+            </form>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 5: AUDIT TRAIL */}
       {activeTab === 'audit' && (
         <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4">
           <h3 className="font-display text-base font-bold flex items-center gap-2">

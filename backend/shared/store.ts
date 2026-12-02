@@ -6,6 +6,10 @@ import {
   isPlatformPlanId,
   type PlatformPlanId,
 } from '../../shared/platformPlans.ts';
+import {
+  calculateOperationalBiReport,
+  type OperationalBiReport,
+} from '../../shared/bigdataAnalytics.ts';
 
 export type ErpModuleKey =
   | 'hr'
@@ -346,6 +350,31 @@ export interface StockMovementRecord {
   reference: string;
   actorName: string;
   createdAt: string;
+  supplierName?: string;
+  unitCostMga?: number;
+  totalCostMga?: number;
+}
+
+export interface PurchaseOrderLineRecord {
+  inventoryItemId: string;
+  sku: string;
+  itemName: string;
+  quantityOrdered: number;
+  quantityReceived: number;
+  unitCostMga: number;
+}
+
+export interface PurchaseOrderRecord {
+  id: string;
+  reference: string;
+  supplierName: string;
+  status: 'Commandée' | 'Partiellement reçue' | 'Reçue' | 'Annulée';
+  lines: PurchaseOrderLineRecord[];
+  supplierInvoiceReference?: string;
+  supplierInvoiceAmountMga?: number;
+  financeExpenseId?: string;
+  createdBy: string;
+  createdAt: string;
 }
 
 export interface CrmLeadRecord {
@@ -384,6 +413,32 @@ export interface MealProjectRecord {
   budgetMga: number;
   status: 'Planifié' | 'En cours' | 'Clôturé';
   objective: string;
+  createdAt: string;
+}
+
+export interface ProjectTimeEntryRecord {
+  id: string;
+  projectId: string;
+  projectName: string;
+  workDate: string;
+  memberName: string;
+  hours: number;
+  hourlyCostMga: number;
+  totalCostMga: number;
+  description: string;
+  createdAt: string;
+}
+
+export interface ProjectMilestoneRecord {
+  id: string;
+  projectId: string;
+  projectName: string;
+  title: string;
+  dueDate: string;
+  responsible: string;
+  status: 'Planifié' | 'En cours' | 'Terminé' | 'En retard';
+  deliveredAt?: string;
+  notes?: string;
   createdAt: string;
 }
 
@@ -531,6 +586,7 @@ export interface FinanceExpenseRecord {
   projectName?: string;
   legalContractId?: string;
   legalContractRef?: string;
+  purchaseOrderId?: string;
   status: 'Engagée' | 'Payée';
   createdAt: string;
 }
@@ -570,33 +626,7 @@ export interface AuditLogRecord {
   createdAt: string;
 }
 
-export interface BigDataPipelineMetric {
-  id: string;
-  name: string;
-  sourceSchema: string;
-  recordsIngested: number;
-  latencyMs: number;
-  status: 'Actif' | 'En pause';
-}
-
-export interface BigDataReport {
-  lastAggregatedAt: string;
-  eventsProcessed24h: number;
-  dataVolumeMb: number;
-  projectedCashflow90dMga: number;
-  projectedPayroll90dMga: number;
-  anomalyAlerts: Array<{
-    severity: 'info' | 'warning' | 'critical';
-    domain: string;
-    message: string;
-  }>;
-  pipelines: BigDataPipelineMetric[];
-  channelDistribution: Array<{
-    channel: string;
-    totalMga: number;
-    sharePercent: number;
-  }>;
-}
+export type BigDataReport = OperationalBiReport;
 
 export interface BigDataColumnProfile {
   originalHeader: string;
@@ -823,6 +853,8 @@ export interface OrganizationWorkspace {
   city: string;
   nif: string;
   stat: string;
+  nifExpiresAt?: string;
+  statExpiresAt?: string;
   plan: PlatformPlanId;
   trialDaysRemaining: number;
   isPlatformOrganization?: boolean;
@@ -860,8 +892,11 @@ export interface OrganizationWorkspace {
   leads: CrmLeadRecord[];
   inventory: InventoryItemRecord[];
   stockMovements?: StockMovementRecord[];
+  purchaseOrders?: PurchaseOrderRecord[];
   tasks: KanbanTaskRecord[];
   mealProjects?: MealProjectRecord[];
+  projectTimeEntries?: ProjectTimeEntryRecord[];
+  projectMilestones?: ProjectMilestoneRecord[];
   mealActivities?: MealActivityRecord[];
   mealActivityReports?: MealActivityReportRecord[];
   mealIndicators: MealIndicatorRecord[];
@@ -1106,143 +1141,15 @@ export function buildDefaultRoles(): OrgRoleDefinition[] {
 }
 
 export function computeBigDataReport(org: OrganizationWorkspace): BigDataReport {
-  const paidInvoices = org.invoices.filter((i) => i.status === 'paid');
-  const monthlyPaid = paidInvoices.reduce((s, i) => s + i.totalTtcMga, 0);
-  const receivedFundings = (org.fundingSources || []).reduce((s, f) => s + f.receivedAmountMga, 0);
-  const paidExpenses = (org.financeExpenses || [])
-    .filter((e) => e.status === 'Payée')
-    .reduce((s, e) => s + e.amountMga, 0);
-  const pipelineWeighted = Math.round(
-    org.leads.reduce((s, l) => s + l.estimatedValueMga * 0.45, 0)
-  );
-  const monthlyPayroll = org.employees.reduce((s, e) => s + e.grossSalaryMga * 1.19, 0);
-
-  const channelTotals = new Map<string, number>();
-  for (const inv of org.invoices) {
-    if (inv.status === 'cancelled') continue;
-    channelTotals.set(
-      inv.paymentMethod,
-      (channelTotals.get(inv.paymentMethod) || 0) + inv.totalTtcMga
-    );
-  }
-  for (const fund of org.fundingSources || []) {
-    if (fund.receivedAmountMga > 0) {
-      channelTotals.set(
-        fund.channel,
-        (channelTotals.get(fund.channel) || 0) + fund.receivedAmountMga
-      );
-    }
-  }
-  const grandTotal = Array.from(channelTotals.values()).reduce((a, b) => a + b, 0) || 1;
-  const channelDistribution = Array.from(channelTotals.entries()).map(([channel, totalMga]) => ({
-    channel,
-    totalMga,
-    sharePercent: Math.round((totalMga / grandTotal) * 100),
-  }));
-
-  const anomalies: BigDataReport['anomalyAlerts'] = [];
-  const lowStocks = org.inventory.filter((i) => i.quantityOnHand <= i.reorderThreshold);
-  if (lowStocks.length > 0) {
-    anomalies.push({
-      severity: 'warning',
-      domain: 'Stocks & Achats',
-      message: `${lowStocks.length} référence(s) sous le seuil critique (${lowStocks.map((s) => s.sku).join(', ')}).`,
-    });
-  }
-  const overdueInvoices = org.invoices.filter((i) => i.status === 'overdue');
-  if (overdueInvoices.length > 0) {
-    anomalies.push({
-      severity: 'critical',
-      domain: 'Trésorerie & Ventes',
-      message: `${overdueInvoices.length} facture(s) en retard d’encaissement détectée(s).`,
-    });
-  }
-  const renewingContracts = org.contracts.filter((c) => c.status === 'À renouveler');
-  if (renewingContracts.length > 0) {
-    anomalies.push({
-      severity: 'warning',
-      domain: 'Finance & Juridique',
-      message: `${renewingContracts.length} contrat(s) prestataire/partenaire à renouveler ou échu(s).`,
-    });
-  }
-  const pendingLeaves = org.leaves.filter((l) => l.status === 'pending');
-  if (pendingLeaves.length > 0) {
-    anomalies.push({
-      severity: 'info',
-      domain: 'RH & Paie',
-      message: `${pendingLeaves.length} demande(s) de congé en attente d’approbation avant clôture paie.`,
-    });
-  }
-  const laggingMealIndicators = (org.mealIndicators || []).filter((ind) => {
-    const span = ind.targetValue - ind.baselineValue;
-    if (span === 0) return false;
-    const progress = ((ind.actualValue - ind.baselineValue) / span) * 100;
-    return progress < 40;
+  return calculateOperationalBiReport({
+    invoices: org.invoices,
+    employees: org.employees,
+    inventory: org.inventory,
+    financeExpenses: org.financeExpenses || [],
+    contracts: org.contracts,
+    leaves: org.leaves,
+    mealIndicators: org.mealIndicators || [],
   });
-  if (laggingMealIndicators.length > 0) {
-    anomalies.push({
-      severity: 'warning',
-      domain: 'Projets & MEAL',
-      message: `${laggingMealIndicators.length} indicateur(s) MEAL sous 40% d’atteinte par rapport à la baseline/cible.`,
-    });
-  }
-  if (anomalies.length === 0) {
-    anomalies.push({
-      severity: 'info',
-      domain: 'Gouvernance',
-      message: 'Aucune anomalie opérationnelle détectée sur les flux actifs.',
-    });
-  }
-
-  const baseEvents =
-    org.employees.length * 1420 +
-    org.invoices.length * 3850 +
-    org.inventory.length * 2940 +
-    org.tasks.length * 980 +
-    (org.mealIndicators?.length || 0) * 640 +
-    (org.mealLogs?.length || 0) * 320 +
-    (org.fundingSources?.length || 0) * 720 +
-    (org.financeExpenses?.length || 0) * 510 +
-    org.auditLogs.length * 410 +
-    12500;
-
-  return {
-    lastAggregatedAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
-    eventsProcessed24h: baseEvents,
-    dataVolumeMb: Number((baseEvents * 0.018).toFixed(1)),
-    projectedCashflow90dMga: Math.round(
-      (monthlyPaid + receivedFundings - paidExpenses - monthlyPayroll) * 3 + pipelineWeighted
-    ),
-    projectedPayroll90dMga: Math.round(monthlyPayroll * 3),
-    anomalyAlerts: anomalies,
-    pipelines: [
-      {
-        id: 'pipe-cdc-pg',
-        name: 'PostgreSQL CDC -> Lakehouse',
-        sourceSchema: 'auth_svc + finance_svc',
-        recordsIngested: baseEvents,
-        latencyMs: 38,
-        status: 'Actif',
-      },
-      {
-        id: 'pipe-mm-stream',
-        name: 'Flux Paiements Mobile Money',
-        sourceSchema: 'sales_svc',
-        recordsIngested: org.invoices.length * 1240 + 3400,
-        latencyMs: 24,
-        status: org.enabledModules.includes('sales') ? 'Actif' : 'En pause',
-      },
-      {
-        id: 'pipe-hr-irsa',
-        name: 'Agrégateur Paie & Pointage',
-        sourceSchema: 'hr_svc',
-        recordsIngested: org.employees.length * 980 + 1800,
-        latencyMs: 42,
-        status: org.enabledModules.includes('hr') ? 'Actif' : 'En pause',
-      },
-    ],
-    channelDistribution,
-  };
 }
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.resolve(process.cwd(), '.data'));
@@ -1282,7 +1189,7 @@ function ensureStoreLoaded(): MultiTenantStore {
     if (!parsed || !Array.isArray(parsed.organizations)) {
       throw new Error(`Le fichier de données ${STORE_PATH} ne contient pas un espace valide.`);
     }
-    let migratedLegacySubscription = false;
+    let needsPersistence = false;
     const organizations = parsed.organizations.map((org) => {
       const hadFreePlan = (org as { plan?: unknown }).plan === 'gratuit';
       const hadTrial = !org.isPlatformOrganization && org.platformSubscriptionStatus === 'trial';
@@ -1292,21 +1199,29 @@ function ensureStoreLoaded(): MultiTenantStore {
         (!Number.isFinite(org.platformSubscriptionAmountMga) ||
           (org.platformSubscriptionAmountMga || 0) <= 0);
       const needsPrice = missingPrice && isPlatformPlanId(currentPlan);
-      if (!hadFreePlan && !hadTrial && !needsPrice) return org;
-      migratedLegacySubscription = true;
+      const hasOperationalBiReport =
+        typeof org.bigData?.calculatedAt === 'string' &&
+        Number.isFinite(Date.parse(org.bigData.calculatedAt)) &&
+        Number.isFinite(org.bigData.paidInvoiceTotalMga) &&
+        Array.isArray(org.bigData.anomalyAlerts) &&
+        Array.isArray(org.bigData.channelDistribution);
+      if (hadFreePlan || hadTrial || needsPrice || !hasOperationalBiReport) {
+        needsPersistence = true;
+      }
       return {
         ...org,
         ...(hadFreePlan ? { plan: 'essentiel' as const } : {}),
         ...(needsPrice ? { platformSubscriptionAmountMga: getPlatformPlan(currentPlan).monthlyMga } : {}),
         ...(hadTrial ? { platformSubscriptionStatus: 'pending' as const } : {}),
         trialDaysRemaining: org.isPlatformOrganization ? org.trialDaysRemaining : 0,
+        bigData: computeBigDataReport(org),
       };
     });
     memoryCache = {
       organizations,
       sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
     };
-    if (migratedLegacySubscription) persistStore(memoryCache);
+    if (needsPersistence) persistStore(memoryCache);
     return memoryCache;
   }
 
@@ -1564,8 +1479,11 @@ export function createOrganizationWorkspace(input: {
     leads: [],
     inventory: [],
     stockMovements: [],
+    purchaseOrders: [],
     tasks: [],
     mealProjects: [],
+    projectTimeEntries: [],
+    projectMilestones: [],
     mealActivities: [],
     mealActivityReports: [],
     mealIndicators: [],
@@ -1674,6 +1592,9 @@ export function ensureHrCollections(org: OrganizationWorkspace): void {
   if (!Array.isArray(org.stockMovements)) {
     org.stockMovements = [];
   }
+  if (!Array.isArray(org.purchaseOrders)) {
+    org.purchaseOrders = [];
+  }
   if (!Array.isArray(org.fundingSources)) {
     org.fundingSources = [];
   }
@@ -1685,6 +1606,12 @@ export function ensureHrCollections(org: OrganizationWorkspace): void {
   }
   if (!Array.isArray(org.mealProjects)) {
     org.mealProjects = [];
+  }
+  if (!Array.isArray(org.projectTimeEntries)) {
+    org.projectTimeEntries = [];
+  }
+  if (!Array.isArray(org.projectMilestones)) {
+    org.projectMilestones = [];
   }
   if (!Array.isArray(org.mealActivities)) {
     org.mealActivities = [];

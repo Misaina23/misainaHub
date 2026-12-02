@@ -100,7 +100,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               href="#domaines"
               className="hover:text-[#24180f] dark:hover:text-[#f6f2e7] transition-colors whitespace-nowrap shrink-0"
             >
-              13 Domaines
+              {BUSINESS_DOMAINS.length} domaines
             </a>
             <a
               href="#architecture"
@@ -139,7 +139,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <span>Madagascar · Ariary (MGA)</span>
                 <span aria-hidden="true">·</span>
-                <span>CNaPS, OSTIE, FMFP &amp; IRSA conformes</span>
+                <span>Calcul de paie à partir de vos données</span>
                 <span aria-hidden="true">·</span>
                 <span>Espaces privés isolés</span>
               </div>
@@ -174,7 +174,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </h1>
                   <p className="text-base sm:text-lg text-[#706052] dark:text-[#ada393] leading-relaxed max-w-xl">
                     MisainaHUB centralise vos équipes, bulletins de paie IRSA, facturation en Ariary,
-                    encaissements Mobile Money, stocks multi-entrepôts et projets Kanban dans un
+                    suivi des encaissements, stocks multi-entrepôts et projets Kanban dans un
                     espace ERP modulaire avec accès contrôlé par rôle.
                   </p>
                 </div>
@@ -201,7 +201,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#706052] dark:text-[#ada393]">
                     <span>Forfaits mensuels, sans limite de membres</span>
                     <span aria-hidden="true">·</span>
-                    <span>Paie, transport et Big Data BI</span>
+                    <span>Paie, transport et BI selon le forfait</span>
                     <span aria-hidden="true">·</span>
                     <span>Sans carte bancaire</span>
                   </div>
@@ -245,7 +245,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       <div className="grid grid-cols-3 gap-3">
                         <div className="rounded-lg bg-[#fffcf1] dark:bg-[#140e0a] border border-[#e9e2d4] dark:border-white/10 p-3">
                           <div className="text-xs text-[#706052] dark:text-[#ada393]">Modules au choix</div>
-                          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">8 pôles</div>
+                          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">8 modules</div>
                         </div>
                         <div className="rounded-lg bg-[#fffcf1] dark:bg-[#140e0a] border border-[#e9e2d4] dark:border-white/10 p-3">
                           <div className="text-xs text-[#706052] dark:text-[#ada393]">Isolation</div>
@@ -341,11 +341,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                               MVola · Orange Money · Airtel Money
                             </div>
                             <div className="text-[#706052] dark:text-[#ada393]">
-                              Rapprochement automatique des références de transaction
+                              Déclaration des paiements clients et validation par l’organisation
                             </div>
                           </div>
                           <span className="font-mono font-semibold text-[#124c2a] dark:text-[#4da46b]">
-                            Actif
+                            Validation
                           </span>
                         </div>
                         <div className="py-2.5 flex items-center justify-between">
@@ -354,7 +354,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                               Virements bancaires &amp; Espèces
                             </div>
                             <div className="text-[#706052] dark:text-[#ada393]">
-                              Journal comptable PCG 2005 et TVA 20 %
+                              Facturation Ariary avec TVA et suivi des paiements
                             </div>
                           </div>
                           <span className="font-mono font-semibold text-[#124c2a] dark:text-[#4da46b]">
@@ -371,7 +371,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             </div>
                           </div>
                           <span className="font-mono font-semibold text-[#c2400c] dark:text-[#ef6c22]">
-                            Inclus
+                            Pro &amp; Premium
                           </span>
                         </div>
                       </div>
@@ -408,15 +408,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             {/* Full-width 4-Column KPI Strip */}
             <div className="mt-10 grid grid-cols-2 lg:grid-cols-4 gap-4 border-t border-[#e9e2d4] dark:border-white/10 pt-8">
               <div>
-                <div className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums">13</div>
+                <div className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums">{BUSINESS_DOMAINS.length}</div>
                 <div className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-                  Domaines métier couverts
+                  Domaines métier présentés
                 </div>
               </div>
               <div>
-                <div className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums">135+</div>
+                <div className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums">8</div>
                 <div className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-                  Modules intégrés sur une base unique
+                  Modules ERP disponibles
                 </div>
               </div>
               <div>
@@ -427,10 +427,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
               <div>
                 <div className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums text-[#c2400c] dark:text-[#ef6c22]">
-                  13
+                  {PRICING_PLANS.length}
                 </div>
                 <div className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
-                  Domaines au choix sans supplément
+                  Forfaits mensuels disponibles
                 </div>
               </div>
             </div>
@@ -500,7 +500,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   Des services pour chaque métier
                 </p>
                 <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
-                  13 domaines couvrant de l’embauche à la clôture comptable, avec la gestion des locations et transports.
+                  {BUSINESS_DOMAINS.length} domaines autour des équipes, ventes, stocks, projets et opérations.
                 </h2>
               </div>
               <div className="relative w-full md:w-72">
@@ -809,7 +809,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Fonctionnalités
             </a>
             <a href="#domaines" className="hover:text-[#24180f] dark:hover:text-[#f6f2e7]">
-              13 Domaines
+              {BUSINESS_DOMAINS.length} domaines
             </a>
             <a href="#architecture" className="hover:text-[#24180f] dark:hover:text-[#f6f2e7]">
               Architecture Docker

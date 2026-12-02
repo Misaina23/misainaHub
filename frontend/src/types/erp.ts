@@ -71,33 +71,8 @@ export interface OrganizationDirectoryItem {
   }>;
 }
 
-export interface BigDataPipelineMetric {
-  id: string;
-  name: string;
-  sourceSchema: string;
-  recordsIngested: number;
-  latencyMs: number;
-  status: 'Actif' | 'En pause';
-}
-
-export interface BigDataReport {
-  lastAggregatedAt: string;
-  eventsProcessed24h: number;
-  dataVolumeMb: number;
-  projectedCashflow90dMga: number;
-  projectedPayroll90dMga: number;
-  anomalyAlerts: Array<{
-    severity: 'info' | 'warning' | 'critical';
-    domain: string;
-    message: string;
-  }>;
-  pipelines: BigDataPipelineMetric[];
-  channelDistribution: Array<{
-    channel: string;
-    totalMga: number;
-    sharePercent: number;
-  }>;
-}
+import type { OperationalBiReport as BigDataReport } from '../../../shared/bigdataAnalytics.ts';
+export type { OperationalBiReport as BigDataReport } from '../../../shared/bigdataAnalytics.ts';
 
 export interface BigDataColumnProfile {
   originalHeader: string;
@@ -511,6 +486,31 @@ export interface StockMovement {
   reference: string;
   actorName: string;
   createdAt: string;
+  supplierName?: string;
+  unitCostMga?: number;
+  totalCostMga?: number;
+}
+
+export interface PurchaseOrderLine {
+  inventoryItemId: string;
+  sku: string;
+  itemName: string;
+  quantityOrdered: number;
+  quantityReceived: number;
+  unitCostMga: number;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  reference: string;
+  supplierName: string;
+  status: 'Commandée' | 'Partiellement reçue' | 'Reçue' | 'Annulée';
+  lines: PurchaseOrderLine[];
+  supplierInvoiceReference?: string;
+  supplierInvoiceAmountMga?: number;
+  financeExpenseId?: string;
+  createdBy: string;
+  createdAt: string;
 }
 
 export interface CrmLead {
@@ -549,6 +549,32 @@ export interface MealProject {
   budgetMga: number;
   status: 'Planifié' | 'En cours' | 'Clôturé';
   objective: string;
+  createdAt: string;
+}
+
+export interface ProjectTimeEntry {
+  id: string;
+  projectId: string;
+  projectName: string;
+  workDate: string;
+  memberName: string;
+  hours: number;
+  hourlyCostMga: number;
+  totalCostMga: number;
+  description: string;
+  createdAt: string;
+}
+
+export interface ProjectMilestone {
+  id: string;
+  projectId: string;
+  projectName: string;
+  title: string;
+  dueDate: string;
+  responsible: string;
+  status: 'Planifié' | 'En cours' | 'Terminé' | 'En retard';
+  deliveredAt?: string;
+  notes?: string;
   createdAt: string;
 }
 
@@ -696,6 +722,7 @@ export interface FinanceExpense {
   projectName?: string;
   legalContractId?: string;
   legalContractRef?: string;
+  purchaseOrderId?: string;
   status: 'Engagée' | 'Payée';
   createdAt: string;
 }
@@ -872,6 +899,8 @@ export interface ErpStatePayload {
   city: string;
   nif: string;
   stat: string;
+  nifExpiresAt?: string;
+  statExpiresAt?: string;
   plan: 'essentiel' | 'pro' | 'premium';
   trialDaysRemaining: number;
   isPlatformOrganization?: boolean;
@@ -906,8 +935,11 @@ export interface ErpStatePayload {
   leads: CrmLead[];
   inventory: InventoryItem[];
   stockMovements?: StockMovement[];
+  purchaseOrders?: PurchaseOrder[];
   tasks: KanbanTask[];
   mealProjects?: MealProject[];
+  projectTimeEntries?: ProjectTimeEntry[];
+  projectMilestones?: ProjectMilestone[];
   mealActivities?: MealActivity[];
   mealActivityReports?: MealActivityReport[];
   mealIndicators?: MealIndicator[];

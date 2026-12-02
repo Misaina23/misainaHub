@@ -190,6 +190,24 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
   const [skuWarehouse, setSkuWarehouse] = useState<string>('Antananarivo - Analakely');
   const [skuThreshold, setSkuThreshold] = useState('5');
   const [skuSupplier, setSkuSupplier] = useState('Fournisseur Mada');
+  const [receiptItemId, setReceiptItemId] = useState<string | null>(null);
+  const [receiptQuantity, setReceiptQuantity] = useState('1');
+  const [receiptUnitCost, setReceiptUnitCost] = useState('');
+  const [receiptSupplier, setReceiptSupplier] = useState('');
+  const [receiptReference, setReceiptReference] = useState('');
+  const [purchaseSupplier, setPurchaseSupplier] = useState('');
+  const [purchaseItemId, setPurchaseItemId] = useState('');
+  const [purchaseQuantity, setPurchaseQuantity] = useState('1');
+  const [purchaseUnitCost, setPurchaseUnitCost] = useState('');
+  const [purchaseReceiptTarget, setPurchaseReceiptTarget] = useState<{
+    orderId: string;
+    inventoryItemId: string;
+  } | null>(null);
+  const [purchaseReceiptQuantity, setPurchaseReceiptQuantity] = useState('1');
+  const [purchaseReceiptReference, setPurchaseReceiptReference] = useState('');
+  const [invoiceMatchOrderId, setInvoiceMatchOrderId] = useState<string | null>(null);
+  const [supplierInvoiceReference, setSupplierInvoiceReference] = useState('');
+  const [supplierInvoiceAmount, setSupplierInvoiceAmount] = useState('');
 
   const WAREHOUSES = ['Antananarivo - Analakely', 'Tamatave - Port', 'Antsirabe - Zone Ind.'];
   const SKU_CATEGORIES = [
@@ -389,6 +407,88 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
     setSkuCode('');
     setSkuName('');
     setShowSkuForm(false);
+  };
+
+  const handleReceiveStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!receiptItemId || !receiptSupplier.trim() || !receiptReference.trim()) return;
+    const quantity = Number(receiptQuantity);
+    const unitCostMga = Number(receiptUnitCost);
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) return;
+    if (!Number.isSafeInteger(unitCostMga) || unitCostMga <= 0) return;
+    const ok = await runAction(
+      `receive-${receiptItemId}`,
+      `/api/v1/inventory/items/${receiptItemId}/receipts`,
+      'POST',
+      {
+        quantity,
+        unitCostMga,
+        supplierName: receiptSupplier.trim(),
+        reference: receiptReference.trim(),
+      }
+    );
+    if (!ok) return;
+    setReceiptItemId(null);
+    setReceiptQuantity('1');
+    setReceiptUnitCost('');
+    setReceiptSupplier('');
+    setReceiptReference('');
+  };
+
+  const handleCreatePurchaseOrder = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const quantityOrdered = Number(purchaseQuantity);
+    const unitCostMga = Number(purchaseUnitCost);
+    if (!purchaseSupplier.trim() || !purchaseItemId ||
+        !Number.isSafeInteger(quantityOrdered) || quantityOrdered <= 0 ||
+        !Number.isSafeInteger(unitCostMga) || unitCostMga <= 0) return;
+    const ok = await runAction('create-purchase-order', '/api/v1/inventory/purchase-orders', 'POST', {
+      supplierName: purchaseSupplier.trim(),
+      lines: [{ inventoryItemId: purchaseItemId, quantityOrdered, unitCostMga }],
+    });
+    if (!ok) return;
+    setPurchaseSupplier('');
+    setPurchaseItemId('');
+    setPurchaseQuantity('1');
+    setPurchaseUnitCost('');
+  };
+
+  const handleReceivePurchaseOrder = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!purchaseReceiptTarget || !purchaseReceiptReference.trim()) return;
+    const quantity = Number(purchaseReceiptQuantity);
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) return;
+    const ok = await runAction(
+      `receive-po-${purchaseReceiptTarget.orderId}`,
+      `/api/v1/inventory/purchase-orders/${purchaseReceiptTarget.orderId}/receipts`,
+      'POST',
+      {
+        inventoryItemId: purchaseReceiptTarget.inventoryItemId,
+        quantity,
+        reference: purchaseReceiptReference.trim(),
+      }
+    );
+    if (!ok) return;
+    setPurchaseReceiptTarget(null);
+    setPurchaseReceiptQuantity('1');
+    setPurchaseReceiptReference('');
+  };
+
+  const handleMatchSupplierInvoice = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!invoiceMatchOrderId || !supplierInvoiceReference.trim()) return;
+    const invoiceAmountMga = Number(supplierInvoiceAmount);
+    if (!Number.isSafeInteger(invoiceAmountMga) || invoiceAmountMga <= 0) return;
+    const ok = await runAction(
+      `match-po-invoice-${invoiceMatchOrderId}`,
+      `/api/v1/inventory/purchase-orders/${invoiceMatchOrderId}/invoice-match`,
+      'POST',
+      { supplierInvoiceReference: supplierInvoiceReference.trim(), invoiceAmountMga }
+    );
+    if (!ok) return;
+    setInvoiceMatchOrderId(null);
+    setSupplierInvoiceReference('');
+    setSupplierInvoiceAmount('');
   };
 
   const handleCreateRole = async (e: React.FormEvent) => {
@@ -762,7 +862,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
 
                     {hasModule('inventory') && (
                       <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5">
-                        <div className="text-xs text-[#706052] dark:text-[#ada393]">Valorisation Stock</div>
+                        <div className="text-xs text-[#706052] dark:text-[#ada393]">Valeur au prix catalogue</div>
                         <div className="mt-2 font-mono text-2xl font-bold tabular-nums">
                           {formatCompactMga(metrics.stockValue)}
                         </div>
@@ -1229,7 +1329,7 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                           </select>
                         </div>
                         <div>
-                          <label className="block text-xs font-medium mb-1">Qté &amp; Prix MGA</label>
+                          <label className="block text-xs font-medium mb-1">Qté initiale &amp; prix de vente (Ar)</label>
                           <div className="flex gap-2">
                             <input
                               type="number"
@@ -1269,6 +1369,290 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                         >
                           Ajouter au stock
                         </button>
+                      </form>
+                    )}
+
+                    {can('achats_stocks', 'create') && erpState.inventory.length > 0 && (
+                      <form
+                        onSubmit={handleCreatePurchaseOrder}
+                        className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3"
+                      >
+                        <div>
+                          <h3 className="font-display text-sm font-bold">Nouvelle commande fournisseur</h3>
+                          <p className="mt-1 text-[11px] text-[#706052] dark:text-[#ada393]">
+                            Le bon de commande suit les quantités attendues, leurs coûts d’achat et les réceptions partielles.
+                          </p>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                          <label className="block text-xs font-medium">
+                            Fournisseur
+                            <input
+                              required
+                              maxLength={120}
+                              value={purchaseSupplier}
+                              onChange={(event) => setPurchaseSupplier(event.target.value)}
+                              className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2"
+                            />
+                          </label>
+                          <label className="block text-xs font-medium">
+                            Article
+                            <select
+                              required
+                              value={purchaseItemId}
+                              onChange={(event) => setPurchaseItemId(event.target.value)}
+                              className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2"
+                            >
+                              <option value="">Choisir un SKU</option>
+                              {erpState.inventory.map((item) => (
+                                <option key={item.id} value={item.id}>{item.sku} · {item.name}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="block text-xs font-medium">
+                            Quantité commandée
+                            <input
+                              required
+                              min="1"
+                              step="1"
+                              type="number"
+                              value={purchaseQuantity}
+                              onChange={(event) => setPurchaseQuantity(event.target.value)}
+                              className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-mono"
+                            />
+                          </label>
+                          <label className="block text-xs font-medium">
+                            Coût unitaire prévu (Ar)
+                            <input
+                              required
+                              min="1"
+                              step="1"
+                              type="number"
+                              value={purchaseUnitCost}
+                              onChange={(event) => setPurchaseUnitCost(event.target.value)}
+                              className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-mono"
+                            />
+                          </label>
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={busyAction === 'create-purchase-order'}
+                          className="rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] text-white px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {busyAction === 'create-purchase-order' ? 'Création…' : 'Créer le bon de commande'}
+                        </button>
+                      </form>
+                    )}
+
+                    {(erpState.purchaseOrders || []).length > 0 && (
+                      <section className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
+                        <div>
+                          <h3 className="font-display text-sm font-bold">Commandes fournisseurs</h3>
+                          <p className="mt-1 text-[11px] text-[#706052] dark:text-[#ada393]">
+                            Les réceptions mettent à jour le stock et le rapprochement exact d’une facture crée une dépense engagée, sans la marquer comme payée.
+                          </p>
+                        </div>
+                        {(erpState.purchaseOrders || []).slice(0, 20).map((order) => {
+                          const totalMga = order.lines.reduce(
+                            (total, line) => total + line.quantityOrdered * line.unitCostMga,
+                            0
+                          );
+                          return (
+                            <div key={order.id} className="rounded-lg border border-[#e9e2d4] dark:border-white/10 p-4 space-y-3">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div>
+                                  <strong className="font-mono text-xs">{order.reference}</strong>
+                                  <p className="text-xs">{order.supplierName} · {order.status}</p>
+                                </div>
+                                <strong className="font-mono text-xs">{formatMga(totalMga)}</strong>
+                              </div>
+                              <div className="space-y-1">
+                                {order.lines.map((line) => (
+                                  <div key={line.inventoryItemId} className="flex flex-wrap justify-between gap-2 text-[11px] text-[#706052] dark:text-[#ada393]">
+                                    <span>{line.sku} · {line.itemName}</span>
+                                    <span>{line.quantityReceived}/{line.quantityOrdered} reçu · {formatMga(line.unitCostMga)}/unité</span>
+                                  </div>
+                                ))}
+                              </div>
+                              {order.supplierInvoiceReference && (
+                                <p className="text-[11px] text-[#124c2a] dark:text-[#4da46b]">
+                                  Facture {order.supplierInvoiceReference} rapprochée · dépense {erpState.financeExpenses?.find((expense) => expense.id === order.financeExpenseId)?.reference || 'engagée'}
+                                </p>
+                              )}
+                              {order.status === 'Commandée' && order.lines.every((line) => line.quantityReceived === 0) && can('achats_stocks', 'update') && (
+                                <button
+                                  type="button"
+                                  disabled={busyAction === `cancel-po-${order.id}`}
+                                  onClick={() => runAction(
+                                    `cancel-po-${order.id}`,
+                                    `/api/v1/inventory/purchase-orders/${order.id}/cancel`,
+                                    'PATCH',
+                                    {}
+                                  )}
+                                  className="rounded-lg border border-red-300 px-3 py-2 text-[11px] font-semibold text-red-700 cursor-pointer disabled:opacity-50"
+                                >
+                                  Annuler la commande
+                                </button>
+                              )}
+                              {order.status !== 'Reçue' && order.status !== 'Annulée' && !order.supplierInvoiceReference && can('achats_stocks', 'update') && order.lines.some((line) => line.quantityReceived < line.quantityOrdered) && (
+                                <div className="flex flex-wrap gap-2">
+                                  {order.lines.filter((line) => line.quantityReceived < line.quantityOrdered).map((line) => (
+                                    <button
+                                      key={line.inventoryItemId}
+                                      type="button"
+                                      onClick={() => {
+                                        setPurchaseReceiptTarget({ orderId: order.id, inventoryItemId: line.inventoryItemId });
+                                        setPurchaseReceiptQuantity(String(line.quantityOrdered - line.quantityReceived));
+                                      }}
+                                      className="rounded-lg border border-[#e9e2d4] dark:border-white/15 px-3 py-2 text-[11px] font-semibold cursor-pointer"
+                                    >
+                                      Réceptionner {line.sku}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                              {order.status === 'Reçue' && !order.financeExpenseId && can('achats_stocks', 'update') && can('finance_juridique', 'create') && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setInvoiceMatchOrderId(order.id);
+                                    setSupplierInvoiceAmount(String(totalMga));
+                                  }}
+                                  className="rounded-lg bg-[#124c2a] text-white px-3 py-2 text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Rapprocher une facture fournisseur
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </section>
+                    )}
+
+                    {purchaseReceiptTarget && (
+                      <form
+                        onSubmit={handleReceivePurchaseOrder}
+                        className="rounded-xl border border-[#c2400c]/30 dark:border-[#ef6c22]/30 bg-white dark:bg-[#1e1712] p-5 space-y-3"
+                      >
+                        <h3 className="font-display text-sm font-bold">Réception de la commande</h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                          <label className="block text-xs font-medium">
+                            Quantité reçue
+                            <input required min="1" step="1" type="number" value={purchaseReceiptQuantity} onChange={(event) => setPurchaseReceiptQuantity(event.target.value)} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-mono" />
+                          </label>
+                          <label className="block text-xs font-medium sm:col-span-2">
+                            Référence bon de réception
+                            <input required maxLength={80} value={purchaseReceiptReference} onChange={(event) => setPurchaseReceiptReference(event.target.value)} placeholder="ex. BR-2026-001" className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-mono" />
+                          </label>
+                        </div>
+                        <div className="flex gap-2">
+                          <button type="submit" className="rounded-lg bg-[#c2400c] text-white px-4 py-2 text-xs font-semibold cursor-pointer">Enregistrer la réception</button>
+                          <button type="button" onClick={() => setPurchaseReceiptTarget(null)} className="rounded-lg border border-[#e9e2d4] dark:border-white/15 px-4 py-2 text-xs font-semibold cursor-pointer">Annuler</button>
+                        </div>
+                      </form>
+                    )}
+
+                    {invoiceMatchOrderId && (
+                      <form
+                        onSubmit={handleMatchSupplierInvoice}
+                        className="rounded-xl border border-[#124c2a]/30 bg-white dark:bg-[#1e1712] p-5 space-y-3"
+                      >
+                        <div>
+                          <h3 className="font-display text-sm font-bold">Rapprocher la facture fournisseur</h3>
+                          <p className="mt-1 text-[11px] text-[#706052] dark:text-[#ada393]">Le montant doit correspondre exactement à la commande entièrement reçue. Tout écart est refusé pour vérification manuelle.</p>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <label className="block text-xs font-medium">
+                            Référence facture
+                            <input required maxLength={80} value={supplierInvoiceReference} onChange={(event) => setSupplierInvoiceReference(event.target.value)} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-mono" />
+                          </label>
+                          <label className="block text-xs font-medium">
+                            Total facture (Ar)
+                            <input required min="1" step="1" type="number" value={supplierInvoiceAmount} onChange={(event) => setSupplierInvoiceAmount(event.target.value)} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-mono" />
+                          </label>
+                        </div>
+                        <div className="flex gap-2">
+                          <button type="submit" className="rounded-lg bg-[#124c2a] text-white px-4 py-2 text-xs font-semibold cursor-pointer">Valider le rapprochement</button>
+                          <button type="button" onClick={() => setInvoiceMatchOrderId(null)} className="rounded-lg border border-[#e9e2d4] dark:border-white/15 px-4 py-2 text-xs font-semibold cursor-pointer">Annuler</button>
+                        </div>
+                      </form>
+                    )}
+
+                    {receiptItemId && can('achats_stocks', 'update') && (
+                      <form
+                        onSubmit={handleReceiveStock}
+                        className="rounded-xl border border-[#c2400c]/30 dark:border-[#ef6c22]/30 bg-white dark:bg-[#1e1712] p-5 space-y-3"
+                      >
+                        <div>
+                          <h3 className="font-display text-sm font-bold">
+                            Bon de réception · {erpState.inventory.find((item) => item.id === receiptItemId)?.sku}
+                          </h3>
+                          <p className="mt-1 text-[11px] text-[#706052] dark:text-[#ada393]">
+                            Enregistre une entrée de stock avec son fournisseur, sa référence documentaire et son coût d’achat unitaire. Le coût d’achat reste distinct du prix de vente catalogue.
+                          </p>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                          <label className="block text-xs font-medium">
+                            Quantité reçue
+                            <input
+                              required
+                              min="1"
+                              step="1"
+                              type="number"
+                              value={receiptQuantity}
+                              onChange={(event) => setReceiptQuantity(event.target.value)}
+                              className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-mono"
+                            />
+                          </label>
+                          <label className="block text-xs font-medium">
+                            Coût unitaire d’achat (Ar)
+                            <input
+                              required
+                              min="1"
+                              step="1"
+                              type="number"
+                              value={receiptUnitCost}
+                              onChange={(event) => setReceiptUnitCost(event.target.value)}
+                              className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-mono"
+                            />
+                          </label>
+                          <label className="block text-xs font-medium">
+                            Fournisseur
+                            <input
+                              required
+                              maxLength={120}
+                              value={receiptSupplier}
+                              onChange={(event) => setReceiptSupplier(event.target.value)}
+                              className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2"
+                            />
+                          </label>
+                          <label className="block text-xs font-medium">
+                            Référence du bon
+                            <input
+                              required
+                              maxLength={80}
+                              value={receiptReference}
+                              onChange={(event) => setReceiptReference(event.target.value)}
+                              placeholder="ex. BR-2026-001"
+                              className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-mono"
+                            />
+                          </label>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="submit"
+                            disabled={busyAction === `receive-${receiptItemId}`}
+                            className="rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] text-white px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {busyAction === `receive-${receiptItemId}` ? 'Enregistrement…' : 'Enregistrer la réception'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReceiptItemId(null)}
+                            className="rounded-lg border border-[#e9e2d4] dark:border-white/15 px-4 py-2 text-xs font-semibold cursor-pointer"
+                          >
+                            Annuler
+                          </button>
+                        </div>
                       </form>
                     )}
 
@@ -1338,17 +1722,16 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                                         {can('achats_stocks', 'update') ? (
                                           <button
                                             type="button"
-                                            onClick={() =>
-                                              void runAction(
-                                                item.id,
-                                                `/api/v1/inventory/items/${item.id}/restock`,
-                                                'PATCH',
-                                                { quantity: 10 }
-                                              )
-                                            }
+                                            onClick={() => {
+                                              setReceiptItemId(item.id);
+                                              setReceiptSupplier(item.supplierName || '');
+                                              setReceiptQuantity('1');
+                                              setReceiptUnitCost('');
+                                              setReceiptReference('');
+                                            }}
                                             className="rounded border border-[#e9e2d4] dark:border-white/15 px-2.5 py-1 text-xs font-semibold hover:border-[#c2400c] cursor-pointer"
                                           >
-                                            +10 unités
+                                            Réceptionner
                                           </button>
                                         ) : (
                                           <span className="text-xs text-[#706052]">Lecture seule</span>
@@ -1382,9 +1765,18 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                                 <span className="font-medium">{mvt.itemName}</span>
                                 <span className="text-[#706052] dark:text-[#ada393]">
                                   {' '}· {mvt.type} ({mvt.reference}) par {mvt.actorName}
+                                  {mvt.supplierName ? ` · fournisseur : ${mvt.supplierName}` : ''}
                                 </span>
                               </div>
                               <div className="flex items-center gap-3 font-mono tabular-nums">
+                                {mvt.unitCostMga !== undefined && (
+                                  <span className="text-[#706052] dark:text-[#ada393]">
+                                    Achat unitaire : {formatMga(mvt.unitCostMga)}
+                                    {mvt.totalCostMga !== undefined
+                                      ? ` · Total : ${formatMga(mvt.totalCostMga)}`
+                                      : ''}
+                                  </span>
+                                )}
                                 <span
                                   className={`font-bold ${
                                     mvt.quantityDelta > 0

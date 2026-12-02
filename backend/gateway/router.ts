@@ -50,6 +50,7 @@ import {
   processPlatformSubscriptionReminders,
   nextSequenceFromRefs,
   type OrganizationWorkspace,
+  type PurchaseOrderRecord,
   type OrgMemberRecord,
   type PermissionAction,
   type PermissionResource,
@@ -66,6 +67,9 @@ import {
   parseExcelBuffer,
   runAutonomousBigDataAgent,
 } from '../shared/geminiAgent.ts';
+import {
+  getSupplierInvoiceMatchError,
+} from '../shared/purchaseWorkflow.ts';
 
 export const apiGatewayRouter = express.Router();
 apiGatewayRouter.use(express.json({ limit: '15mb' }));
@@ -450,11 +454,14 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
     meetings: org.meetings || [],
     notifications: org.notifications || [],
     stockMovements: org.stockMovements || [],
+    purchaseOrders: org.purchaseOrders || [],
     rentalListings: org.rentalListings || [],
     rentalLeases: org.rentalLeases || [],
     clientServiceRequests: org.clientServiceRequests || [],
     clientPaymentSubmissions: org.clientPaymentSubmissions || [],
     mealProjects: org.mealProjects || [],
+    projectTimeEntries: org.projectTimeEntries || [],
+    projectMilestones: org.projectMilestones || [],
     mealActivities: org.mealActivities || [],
     mealActivityReports: org.mealActivityReports || [],
     mealIndicators: org.mealIndicators || [],
@@ -525,8 +532,11 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
       leads: [],
       inventory: [],
       stockMovements: [],
+      purchaseOrders: [],
       tasks: [],
       mealProjects: [],
+      projectTimeEntries: [],
+      projectMilestones: [],
       mealActivities: [],
       mealActivityReports: [],
       mealIndicators: [],
@@ -539,6 +549,8 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
       distributions: [],
       bigDataDatasets: [],
       bigData: {},
+      nifExpiresAt: undefined,
+      statExpiresAt: undefined,
     };
   }
   const personalHrOnly = viewer.roleId === 'role-employee';
@@ -651,8 +663,24 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
     leads: canReadCrm ? state.leads : [],
     inventory: canReadInventory ? state.inventory : [],
     stockMovements: canReadInventory ? state.stockMovements : [],
+    purchaseOrders: canReadInventory
+      ? state.purchaseOrders.map((order) =>
+          canReadFinance
+            ? order
+            : {
+                ...order,
+                supplierInvoiceReference: order.supplierInvoiceReference
+                  ? 'Rapprochée'
+                  : undefined,
+                supplierInvoiceAmountMga: undefined,
+                financeExpenseId: undefined,
+              }
+        )
+      : [],
     tasks: canReadProjects ? state.tasks : [],
     mealProjects: canReadProjects ? state.mealProjects : [],
+    projectTimeEntries: canReadProjects ? state.projectTimeEntries : [],
+    projectMilestones: canReadProjects ? state.projectMilestones : [],
     mealActivities: canReadProjects ? state.mealActivities : [],
     mealActivityReports: canReadProjects ? state.mealActivityReports : [],
     mealIndicators: canReadProjects ? state.mealIndicators : [],
@@ -660,6 +688,8 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
     fundingSources: canReadFinance ? state.fundingSources : [],
     financeExpenses: canReadFinance ? state.financeExpenses : [],
     contracts: canReadFinance ? state.contracts : [],
+    nifExpiresAt: canReadFinance ? state.nifExpiresAt : undefined,
+    statExpiresAt: canReadFinance ? state.statExpiresAt : undefined,
     bigData: canReadBigData ? state.bigData : {},
     bigDataDatasets: canReadBigData ? state.bigDataDatasets : [],
     trainings: canReadEntraide ? state.trainings : [],
@@ -702,8 +732,11 @@ function serializeMobileState(org: OrganizationWorkspace, member: OrgMemberRecor
       leads: [],
       inventory: [],
       stockMovements: [],
+      purchaseOrders: [],
       tasks: [],
       mealProjects: [],
+      projectTimeEntries: [],
+      projectMilestones: [],
       mealActivities: [],
       mealActivityReports: [],
       mealIndicators: [],
@@ -714,6 +747,8 @@ function serializeMobileState(org: OrganizationWorkspace, member: OrgMemberRecor
       auditLogs: [],
       bigDataDatasets: [],
       bigData: {},
+      nifExpiresAt: undefined,
+      statExpiresAt: undefined,
     };
   }
   const canReviewLeaves = Boolean(role?.permissions.conges.approve);
@@ -773,8 +808,11 @@ function serializeMobileState(org: OrganizationWorkspace, member: OrgMemberRecor
     leads: [],
     inventory: [],
     stockMovements: [],
+    purchaseOrders: [],
     tasks: [],
     mealProjects: [],
+    projectTimeEntries: [],
+    projectMilestones: [],
     mealActivities: [],
     mealActivityReports: [],
     mealIndicators: [],
@@ -787,6 +825,8 @@ function serializeMobileState(org: OrganizationWorkspace, member: OrgMemberRecor
     auditLogs: [],
     bigDataDatasets: [],
     bigData: {},
+    nifExpiresAt: undefined,
+    statExpiresAt: undefined,
   };
 }
 
@@ -1290,6 +1330,55 @@ apiGatewayRouter.patch('/organization/modules', (req, res) => {
   res.json(serializeOrgState(nextOrg));
 });
 
+apiGatewayRouter.patch('/organization/compliance', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'finance_juridique', 'update', 'finance');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const hasNifDate = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'nifExpiresAt');
+  const hasStatDate = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'statExpiresAt');
+  if (!hasNifDate && !hasStatDate) {
+    return res.status(400).json({ error: 'Au moins une échéance NIF ou STAT doit être fournie.' });
+  }
+  const nifExpiresAt = req.body?.nifExpiresAt;
+  const statExpiresAt = req.body?.statExpiresAt;
+  if (
+    hasNifDate &&
+    nifExpiresAt !== null &&
+    nifExpiresAt !== '' &&
+    !isValidIsoDate(nifExpiresAt)
+  ) {
+    return res.status(400).json({ error: 'La date d’expiration du NIF est invalide.' });
+  }
+  if (
+    hasStatDate &&
+    statExpiresAt !== null &&
+    statExpiresAt !== '' &&
+    !isValidIsoDate(statExpiresAt)
+  ) {
+    return res.status(400).json({ error: 'La date d’expiration du STAT est invalide.' });
+  }
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    if (hasNifDate) org.nifExpiresAt = nifExpiresAt ? String(nifExpiresAt) : undefined;
+    if (hasStatDate) org.statExpiresAt = statExpiresAt ? String(statExpiresAt) : undefined;
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'finance-legal-service',
+      action: 'Échéances de conformité NIF / STAT mises à jour',
+      resourceRef: [
+        hasNifDate ? `NIF : ${org.nifExpiresAt || 'non renseignée'}` : '',
+        hasStatDate ? `STAT : ${org.statExpiresAt || 'non renseignée'}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    });
+  });
+  res.json(serializeOrgState(nextOrg));
+});
+
 // 5b. Big Data Autonomous AI Agent (Excel/CSV ingestion, cleaning, BI & Q&A)
 apiGatewayRouter.post('/bigdata/ai-ingest', async (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
@@ -1437,7 +1526,7 @@ apiGatewayRouter.post('/bigdata/aggregate', (req, res) => {
       actorRole: access.actorRole,
       serviceName: 'bigdata-analytics-service',
       action: 'Job d’agrégation Big Data exécuté',
-      resourceRef: `${org.bigData.eventsProcessed24h} événements · ${org.bigData.dataVolumeMb} Mo`,
+      resourceRef: `${org.bigData.openInvoiceCount} factures ouvertes · ${org.bigData.anomalyAlerts.length} signal(aux)`,
     });
   });
 
@@ -4055,6 +4144,367 @@ apiGatewayRouter.patch('/inventory/items/:id/restock', (req, res) => {
   res.json(serializeOrgState(nextOrg));
 });
 
+apiGatewayRouter.post('/inventory/items/:id/receipts', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'achats_stocks', 'update', 'inventory');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { id } = req.params;
+  const quantity = Number(req.body?.quantity);
+  const unitCostMga = Number(req.body?.unitCostMga);
+  const supplierName =
+    typeof req.body?.supplierName === 'string' ? req.body.supplierName.trim() : '';
+  const reference =
+    typeof req.body?.reference === 'string' ? req.body.reference.trim() : '';
+  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+    return res.status(400).json({ error: 'La quantité réceptionnée doit être un entier positif.' });
+  }
+  if (!Number.isSafeInteger(unitCostMga) || unitCostMga <= 0) {
+    return res.status(400).json({ error: 'Le coût unitaire MGA doit être un entier positif.' });
+  }
+  const totalCostMga = quantity * unitCostMga;
+  if (!Number.isSafeInteger(totalCostMga)) {
+    return res.status(400).json({ error: 'Le montant total de la réception dépasse la capacité autorisée.' });
+  }
+  if (!supplierName || supplierName.length > 120) {
+    return res.status(400).json({ error: 'Le fournisseur est requis (120 caractères maximum).' });
+  }
+  if (!reference || reference.length > 80) {
+    return res.status(400).json({ error: 'La référence du bon de réception est requise (80 caractères maximum).' });
+  }
+
+  const item = ctx.org.inventory.find((candidate) => candidate.id === id);
+  if (!item) return res.status(404).json({ error: 'Article introuvable.' });
+  let validationError: string | null = null;
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const currentItem = org.inventory.find((candidate) => candidate.id === id);
+    if (!currentItem) {
+      validationError = 'Article introuvable.';
+      return;
+    }
+    const nextQuantity = currentItem.quantityOnHand + quantity;
+    if (!Number.isSafeInteger(nextQuantity)) {
+      validationError = 'La quantité reçue dépasse la capacité de stock autorisée.';
+      return;
+    }
+    currentItem.quantityOnHand = nextQuantity;
+    currentItem.supplierName = supplierName;
+    appendStockMovement(org, {
+      inventoryItemId: currentItem.id,
+      sku: currentItem.sku,
+      itemName: currentItem.name,
+      type: 'Entrée / Réappro',
+      quantityDelta: quantity,
+      balanceAfter: currentItem.quantityOnHand,
+      reference: reference.slice(0, 80),
+      actorName: access.actorName,
+      supplierName,
+      unitCostMga,
+      totalCostMga,
+    });
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'inventory-service',
+      action: 'Bon de réception enregistré',
+      resourceRef: `${currentItem.sku} · ${quantity} unité(s) · ${reference}`,
+    });
+  });
+
+  if (validationError) return res.status(400).json({ error: validationError });
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.post('/inventory/purchase-orders', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'achats_stocks', 'create', 'inventory');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const supplierName =
+    typeof req.body?.supplierName === 'string' ? req.body.supplierName.trim() : '';
+  const rawLines: unknown = req.body?.lines;
+  if (!supplierName || supplierName.length > 120) {
+    return res.status(400).json({ error: 'Le fournisseur est requis (120 caractères maximum).' });
+  }
+  if (!Array.isArray(rawLines) || rawLines.length === 0 || rawLines.length > 50) {
+    return res.status(400).json({ error: 'La commande doit contenir de 1 à 50 lignes.' });
+  }
+
+  const lines: PurchaseOrderRecord['lines'] = [];
+  const seenItemIds = new Set<string>();
+  let orderTotalMga = 0;
+  for (const rawLine of rawLines) {
+    if (typeof rawLine !== 'object' || rawLine === null) {
+      return res.status(400).json({ error: 'Une ligne de commande est invalide.' });
+    }
+    const line = rawLine as Record<string, unknown>;
+    const inventoryItemId =
+      typeof line.inventoryItemId === 'string' ? line.inventoryItemId.trim() : '';
+    const quantityOrdered = Number(line.quantityOrdered);
+    const unitCostMga = Number(line.unitCostMga);
+    const item = ctx.org.inventory.find((candidate) => candidate.id === inventoryItemId);
+    if (!item || seenItemIds.has(inventoryItemId)) {
+      return res.status(400).json({ error: 'Chaque article doit exister et apparaître une seule fois.' });
+    }
+    if (!Number.isSafeInteger(quantityOrdered) || quantityOrdered <= 0 ||
+        !Number.isSafeInteger(unitCostMga) || unitCostMga <= 0) {
+      return res.status(400).json({ error: 'Quantités et coûts unitaires doivent être des entiers MGA positifs.' });
+    }
+    const lineTotalMga = quantityOrdered * unitCostMga;
+    if (!Number.isSafeInteger(lineTotalMga) || !Number.isSafeInteger(orderTotalMga + lineTotalMga)) {
+      return res.status(400).json({ error: 'Le total de la commande dépasse la capacité autorisée.' });
+    }
+    seenItemIds.add(inventoryItemId);
+    orderTotalMga += lineTotalMga;
+    lines.push({
+      inventoryItemId,
+      sku: item.sku,
+      itemName: item.name,
+      quantityOrdered,
+      quantityReceived: 0,
+      unitCostMga,
+    });
+  }
+
+  let createdOrderId = '';
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const sequence = String(
+      nextSequenceFromRefs((org.purchaseOrders || []).map((order) => order.reference))
+    ).padStart(3, '0');
+    const year = madagascarTodayISO().slice(0, 4);
+    const order: PurchaseOrderRecord = {
+      id: `po-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      reference: `BC-${year}-${sequence}`,
+      supplierName,
+      status: 'Commandée',
+      lines,
+      createdBy: access.actorName,
+      createdAt: madagascarNowStamp(),
+    };
+    org.purchaseOrders!.unshift(order);
+    createdOrderId = order.id;
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'inventory-service',
+      action: 'Bon de commande fournisseur créé',
+      resourceRef: `${order.reference} · ${supplierName} · ${orderTotalMga.toLocaleString('fr-FR')} Ar`,
+    });
+  });
+
+  res.status(201).json({
+    purchaseOrderId: createdOrderId,
+    state: serializeOrgState(nextOrg),
+  });
+});
+
+apiGatewayRouter.post('/inventory/purchase-orders/:id/receipts', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'achats_stocks', 'update', 'inventory');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const orderId = req.params.id;
+  const inventoryItemId =
+    typeof req.body?.inventoryItemId === 'string' ? req.body.inventoryItemId : '';
+  const quantity = Number(req.body?.quantity);
+  const reference = typeof req.body?.reference === 'string' ? req.body.reference.trim() : '';
+  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+    return res.status(400).json({ error: 'La quantité réceptionnée doit être un entier positif.' });
+  }
+  if (!reference || reference.length > 80) {
+    return res.status(400).json({ error: 'La référence du bon de réception est requise (80 caractères maximum).' });
+  }
+
+  const errors: Array<{ status: number; message: string }> = [];
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const order = org.purchaseOrders!.find((candidate) => candidate.id === orderId);
+    if (!order) {
+      errors.push({ status: 404, message: 'Bon de commande introuvable.' });
+      return;
+    }
+    if (order.status === 'Annulée' || order.supplierInvoiceReference) {
+      errors.push({ status: 409, message: 'Cette commande ne peut plus recevoir de marchandise.' });
+      return;
+    }
+    const line = order.lines.find((candidate) => candidate.inventoryItemId === inventoryItemId);
+    const item = org.inventory.find((candidate) => candidate.id === inventoryItemId);
+    if (!line || !item) {
+      errors.push({ status: 404, message: 'Ligne de commande ou article introuvable.' });
+      return;
+    }
+    const remaining = line.quantityOrdered - line.quantityReceived;
+    if (quantity > remaining) {
+      errors.push({ status: 400, message: `La quantité reçue dépasse le reliquat de ${remaining}.` });
+      return;
+    }
+    const nextQuantity = item.quantityOnHand + quantity;
+    if (!Number.isSafeInteger(nextQuantity)) {
+      errors.push({ status: 400, message: 'La quantité reçue dépasse la capacité de stock autorisée.' });
+      return;
+    }
+    item.quantityOnHand = nextQuantity;
+    item.supplierName = order.supplierName;
+    line.quantityReceived += quantity;
+    appendStockMovement(org, {
+      inventoryItemId: item.id,
+      sku: item.sku,
+      itemName: item.name,
+      type: 'Entrée / Réappro',
+      quantityDelta: quantity,
+      balanceAfter: item.quantityOnHand,
+      reference: reference.slice(0, 80),
+      actorName: access.actorName,
+      supplierName: order.supplierName,
+      unitCostMga: line.unitCostMga,
+      totalCostMga: quantity * line.unitCostMga,
+    });
+    order.status = order.lines.every((candidate) =>
+      candidate.quantityReceived === candidate.quantityOrdered
+    ) ? 'Reçue' : 'Partiellement reçue';
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'inventory-service',
+      action: 'Réception liée à un bon de commande',
+      resourceRef: `${order.reference} · ${item.sku} · ${quantity} unité(s) · ${reference}`,
+    });
+  });
+
+  if (errors.length > 0) {
+    return res.status(errors[0].status).json({ error: errors[0].message });
+  }
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/inventory/purchase-orders/:id/cancel', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'achats_stocks', 'update', 'inventory');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const errors: Array<{ status: number; message: string }> = [];
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const order = org.purchaseOrders!.find((candidate) => candidate.id === req.params.id);
+    if (!order) {
+      errors.push({ status: 404, message: 'Bon de commande introuvable.' });
+      return;
+    }
+    if (order.status !== 'Commandée' || order.lines.some((line) => line.quantityReceived > 0)) {
+      errors.push({ status: 409, message: 'Seule une commande sans réception peut être annulée.' });
+      return;
+    }
+    order.status = 'Annulée';
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'inventory-service',
+      action: 'Bon de commande annulé',
+      resourceRef: order.reference,
+    });
+  });
+
+  if (errors.length > 0) {
+    return res.status(errors[0].status).json({ error: errors[0].message });
+  }
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.post('/inventory/purchase-orders/:id/invoice-match', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const inventoryAccess = checkAccess(ctx, 'achats_stocks', 'update', 'inventory');
+  if (!inventoryAccess.allowed) {
+    return res.status(inventoryAccess.statusCode).json({ error: inventoryAccess.error });
+  }
+  const financeAccess = checkAccess(ctx, 'finance_juridique', 'create', 'finance');
+  if (!financeAccess.allowed) {
+    return res.status(financeAccess.statusCode).json({ error: financeAccess.error });
+  }
+
+  const supplierInvoiceReference =
+    typeof req.body?.supplierInvoiceReference === 'string'
+      ? req.body.supplierInvoiceReference.trim()
+      : '';
+  const invoiceAmountMga = Number(req.body?.invoiceAmountMga);
+  if (!supplierInvoiceReference || supplierInvoiceReference.length > 80) {
+    return res.status(400).json({ error: 'La référence de facture fournisseur est requise (80 caractères maximum).' });
+  }
+  if (!Number.isSafeInteger(invoiceAmountMga) || invoiceAmountMga <= 0) {
+    return res.status(400).json({ error: 'Le total TTC de la facture doit être un entier MGA positif.' });
+  }
+
+  const errors: Array<{ status: number; message: string }> = [];
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    const order = org.purchaseOrders!.find((candidate) => candidate.id === req.params.id);
+    if (!order) {
+      errors.push({ status: 404, message: 'Bon de commande introuvable.' });
+      return;
+    }
+    const matchError = getSupplierInvoiceMatchError(order, invoiceAmountMga);
+    if (matchError) {
+      errors.push({ status: 409, message: matchError });
+      return;
+    }
+    const duplicateInvoice = org.purchaseOrders!.some(
+      (candidate) =>
+        candidate.id !== order.id &&
+        candidate.supplierName.toLowerCase() === order.supplierName.toLowerCase() &&
+        candidate.supplierInvoiceReference?.toLowerCase() ===
+          supplierInvoiceReference.toLowerCase()
+    );
+    if (duplicateInvoice) {
+      errors.push({
+        status: 409,
+        message: 'Cette référence de facture est déjà rapprochée pour ce fournisseur.',
+      });
+      return;
+    }
+    const expenseSequence = String(
+      nextSequenceFromRefs((org.financeExpenses || []).map((expense) => expense.reference))
+    ).padStart(3, '0');
+    const today = madagascarTodayISO();
+    const expenseReference = `DEP-${today.slice(0, 4)}-${expenseSequence}`;
+    const expenseId = `exp-po-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+    org.financeExpenses!.unshift({
+      id: expenseId,
+      reference: expenseReference,
+      label: `Facture fournisseur ${supplierInvoiceReference} · ${order.reference}`,
+      category: 'Achat / Logistique',
+      pcgAccount: EXPENSE_PCG_MAP['Achat / Logistique'],
+      amountMga: invoiceAmountMga,
+      beneficiary: order.supplierName,
+      paymentMethod: 'Virement',
+      expenseDate: today,
+      status: 'Engagée',
+      purchaseOrderId: order.id,
+      createdAt: today,
+    });
+    order.supplierInvoiceReference = supplierInvoiceReference;
+    order.supplierInvoiceAmountMga = invoiceAmountMga;
+    order.financeExpenseId = expenseId;
+    appendAuditLog(org, {
+      actorName: financeAccess.actorName,
+      actorRole: financeAccess.actorRole,
+      serviceName: 'finance-projects-service',
+      action: 'Facture fournisseur rapprochée à réception complète',
+      resourceRef: `${order.reference} · ${supplierInvoiceReference} · ${invoiceAmountMga.toLocaleString('fr-FR')} Ar`,
+    });
+  });
+
+  if (errors.length > 0) {
+    return res.status(errors[0].status).json({ error: errors[0].message });
+  }
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
 // 14. Projects, MEAL (Monitoring, Evaluation, Accountability & Learning) & Kanban Service
 apiGatewayRouter.post('/projects/meal/projects', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
@@ -4459,6 +4909,140 @@ apiGatewayRouter.patch('/projects/meal/reports/:id', (req, res) => {
   });
 
   if (!found) return res.status(404).json({ error: 'Rapport d’activité introuvable.' });
+  res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.post('/projects/operations/time-entries', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'projets_kanban', 'create', 'projects');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { projectId, workDate, hours, hourlyCostMga, description } = req.body ?? {};
+  if (typeof projectId !== 'string' || !projectId.trim()) {
+    return res.status(400).json({ error: 'Le projet associé au temps passé est requis.' });
+  }
+  if (!isValidIsoDate(workDate) || workDate > madagascarTodayISO()) {
+    return res.status(400).json({ error: 'La date du temps passé est invalide ou future.' });
+  }
+  const parsedHours = Number(hours);
+  if (!Number.isFinite(parsedHours) || parsedHours <= 0 || parsedHours > 24) {
+    return res.status(400).json({ error: 'La durée doit être supérieure à 0 et ne pas dépasser 24 heures.' });
+  }
+  const parsedRate = Number(hourlyCostMga);
+  if (!Number.isSafeInteger(parsedRate) || parsedRate < 0) {
+    return res.status(400).json({ error: 'Le coût horaire doit être un montant MGA entier positif ou nul.' });
+  }
+  if (typeof description !== 'string' || !description.trim() || description.trim().length > 500) {
+    return res.status(400).json({ error: 'La description est requise (500 caractères maximum).' });
+  }
+  const totalCostMga = Math.round(parsedHours * parsedRate);
+  if (!Number.isSafeInteger(totalCostMga)) {
+    return res.status(400).json({ error: 'Le coût total calculé dépasse la capacité autorisée.' });
+  }
+  const project = (ctx.org.mealProjects || []).find((item) => item.id === projectId);
+  if (!project) return res.status(404).json({ error: 'Projet introuvable.' });
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    org.projectTimeEntries!.unshift({
+      id: `time-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      projectId: project.id,
+      projectName: project.title,
+      workDate,
+      memberName: ctx.effectiveMember.fullName,
+      hours: Math.round(parsedHours * 100) / 100,
+      hourlyCostMga: parsedRate,
+      totalCostMga,
+      description: description.trim(),
+      createdAt: madagascarNowStamp(),
+    });
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'finance-projects-service',
+      action: 'Temps passé sur projet enregistré',
+      resourceRef: `${project.code} · ${parsedHours} h · ${totalCostMga.toLocaleString('fr-FR')} Ar`,
+    });
+  });
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.post('/projects/operations/milestones', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'projets_kanban', 'create', 'projects');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { projectId, title, dueDate, responsible, notes } = req.body ?? {};
+  if (typeof projectId !== 'string' || !projectId.trim()) {
+    return res.status(400).json({ error: 'Le projet associé au jalon est requis.' });
+  }
+  if (typeof title !== 'string' || !title.trim() || title.trim().length > 160) {
+    return res.status(400).json({ error: 'Le titre du jalon est requis (160 caractères maximum).' });
+  }
+  if (!isValidIsoDate(dueDate)) {
+    return res.status(400).json({ error: 'La date cible du jalon est invalide.' });
+  }
+  if (typeof responsible !== 'string' || !responsible.trim() || responsible.trim().length > 120) {
+    return res.status(400).json({ error: 'Le responsable du jalon est requis (120 caractères maximum).' });
+  }
+  if (notes !== undefined && (typeof notes !== 'string' || notes.length > 500)) {
+    return res.status(400).json({ error: 'Les notes sont limitées à 500 caractères.' });
+  }
+  const project = (ctx.org.mealProjects || []).find((item) => item.id === projectId);
+  if (!project) return res.status(404).json({ error: 'Projet introuvable.' });
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    ensureHrCollections(org);
+    org.projectMilestones!.unshift({
+      id: `milestone-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      projectId: project.id,
+      projectName: project.title,
+      title: title.trim(),
+      dueDate,
+      responsible: responsible.trim(),
+      status: 'Planifié',
+      notes: typeof notes === 'string' ? notes.trim() || undefined : undefined,
+      createdAt: madagascarNowStamp(),
+    });
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'finance-projects-service',
+      action: 'Jalon de projet créé',
+      resourceRef: `${project.code} · ${title.trim()} · ${dueDate}`,
+    });
+  });
+  res.status(201).json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/projects/operations/milestones/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'projets_kanban', 'update', 'projects');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const { status } = req.body ?? {};
+  if (!['Planifié', 'En cours', 'Terminé'].includes(status)) {
+    return res.status(400).json({ error: 'Le statut du jalon est invalide.' });
+  }
+  const milestone = (ctx.org.projectMilestones || []).find((item) => item.id === req.params.id);
+  if (!milestone) return res.status(404).json({ error: 'Jalon introuvable.' });
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const current = (org.projectMilestones || []).find((item) => item.id === req.params.id);
+    if (!current) return;
+    current.status = status;
+    current.deliveredAt = status === 'Terminé' ? madagascarTodayISO() : undefined;
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'finance-projects-service',
+      action: `Statut de jalon mis à jour (${status})`,
+      resourceRef: `${current.projectName} · ${current.title}`,
+    });
+  });
   res.json(serializeOrgState(nextOrg));
 });
 

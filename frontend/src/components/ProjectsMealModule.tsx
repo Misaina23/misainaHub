@@ -33,6 +33,10 @@ import type {
   MealProject,
 } from '../types/erp';
 import { formatMga } from '../utils/madagascarTax';
+import {
+  computeProjectEffortSummary,
+  isProjectMilestoneOverdue,
+} from '../utils/projectMetrics';
 
 interface ProjectsMealModuleProps {
   erpState: ErpStatePayload;
@@ -55,7 +59,7 @@ interface ProjectsMealModuleProps {
   onNavigateSection?: (section: 'finance' | 'sales' | 'entraide' | 'documents') => void;
 }
 
-type MealTab = 'structure' | 'indicators' | 'report' | 'kanban' | 'learning' | 'budget';
+type MealTab = 'structure' | 'indicators' | 'report' | 'kanban' | 'learning' | 'budget' | 'operations';
 
 export function computeIndicatorProgress(ind: MealIndicator): number {
   const span = ind.targetValue - ind.baselineValue;
@@ -106,6 +110,16 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
   const [prjEndDate, setPrjEndDate] = useState('');
   const [prjBudget, setPrjBudget] = useState('15000000');
   const [prjObjective, setPrjObjective] = useState('');
+  const [timeProjectId, setTimeProjectId] = useState('');
+  const [timeDate, setTimeDate] = useState(todayIso);
+  const [timeHours, setTimeHours] = useState('1');
+  const [timeHourlyCost, setTimeHourlyCost] = useState('0');
+  const [timeDescription, setTimeDescription] = useState('');
+  const [milestoneProjectId, setMilestoneProjectId] = useState('');
+  const [milestoneTitle, setMilestoneTitle] = useState('');
+  const [milestoneDueDate, setMilestoneDueDate] = useState(todayIso);
+  const [milestoneResponsible, setMilestoneResponsible] = useState(activeMemberName || '');
+  const [milestoneNotes, setMilestoneNotes] = useState('');
 
   // Inline New Activity under a Project
   const [activityFormProjectId, setActivityFormProjectId] = useState<string | null>(null);
@@ -187,6 +201,8 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
   const [logAction, setLogAction] = useState('');
 
   const mealProjects = erpState.mealProjects || [];
+  const projectTimeEntries = erpState.projectTimeEntries || [];
+  const projectMilestones = erpState.projectMilestones || [];
   const mealActivities = erpState.mealActivities || [];
   const mealActivityReports = erpState.mealActivityReports || [];
   const indicators = erpState.mealIndicators || [];
@@ -245,6 +261,32 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
         ? mealProjects
         : mealProjects.filter((p) => p.title === projectFilter),
     [mealProjects, projectFilter]
+  );
+
+  const filteredTimeEntries = useMemo(
+    () =>
+      projectFilter === 'ALL'
+        ? projectTimeEntries
+        : projectTimeEntries.filter((entry) => entry.projectName === projectFilter),
+    [projectTimeEntries, projectFilter]
+  );
+  const filteredMilestones = useMemo(
+    () =>
+      projectFilter === 'ALL'
+        ? projectMilestones
+        : projectMilestones.filter((milestone) => milestone.projectName === projectFilter),
+    [projectMilestones, projectFilter]
+  );
+  const projectEffortRows = useMemo(
+    () =>
+      filteredProjects.map((project) => {
+        return {
+          project,
+          ...computeProjectEffortSummary(project, projectTimeEntries, financeExpenses, invoices),
+          milestones: projectMilestones.filter((milestone) => milestone.projectId === project.id),
+        };
+      }),
+    [filteredProjects, projectTimeEntries, projectMilestones, financeExpenses, invoices]
   );
 
   const filteredActivities = useMemo(
@@ -439,6 +481,34 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
     setPrjTitle('');
     setPrjObjective('');
     setShowProjectForm(false);
+  };
+
+  const handleCreateTimeEntry = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!timeProjectId || !timeDescription.trim()) return;
+    await onRunAction('add-project-time', '/api/v1/projects/operations/time-entries', 'POST', {
+      projectId: timeProjectId,
+      workDate: timeDate,
+      hours: Number(timeHours),
+      hourlyCostMga: Number(timeHourlyCost),
+      description: timeDescription.trim(),
+    });
+    setTimeDescription('');
+    setTimeHours('1');
+  };
+
+  const handleCreateMilestone = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!milestoneProjectId || !milestoneTitle.trim() || !milestoneResponsible.trim()) return;
+    await onRunAction('add-project-milestone', '/api/v1/projects/operations/milestones', 'POST', {
+      projectId: milestoneProjectId,
+      title: milestoneTitle.trim(),
+      dueDate: milestoneDueDate,
+      responsible: milestoneResponsible.trim(),
+      notes: milestoneNotes.trim() || undefined,
+    });
+    setMilestoneTitle('');
+    setMilestoneNotes('');
   };
 
   const handleCreateActivity = async (e: React.FormEvent, projectId: string) => {
@@ -678,7 +748,7 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
       {/* Section Header — keep title intact per user requirement */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h2 className="font-display text-xl font-bold">Projets, Sprints &amp; Kanban</h2>
+          <h2 className="font-display text-xl font-bold">Projets MEAL, Temps &amp; Kanban</h2>
           <p className="text-xs sm:text-sm text-[#706052] dark:text-[#ada393]">
             Projets MEAL, Activités (ACT-01, ACT-02...), Rapports d’activité comparés aux Baselines &amp; Budget dans {erpState.name}.
           </p>
@@ -805,6 +875,10 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
               id: 'budget',
               label: `Budget & Contrats (${projectBudgetData.totalLinkedItems})`,
             },
+            {
+              id: 'operations',
+              label: `Temps, Jalons & Livrables (${filteredMilestones.length})`,
+            },
           ] as const
         ).map((tab) => {
           const active = activeTab === tab.id;
@@ -824,6 +898,148 @@ export const ProjectsMealModule: React.FC<ProjectsMealModuleProps> = ({
           );
         })}
       </div>
+
+      {activeTab === 'operations' && (
+        <div className="space-y-5">
+          <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
+            <h3 className="font-display text-base font-bold">Effort et résultat financier connu par projet</h3>
+            <p className="text-xs text-[#706052] dark:text-[#ada393]">
+              Vue indicative calculée sur les heures saisies, dépenses marquées payées et factures payées liées au projet. Les salaires non saisis, coûts indirects, recettes non facturées et engagements ne sont pas inclus ; ce n’est pas une comptabilité de rentabilité complète.
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead>
+                  <tr className="border-b border-[#e9e2d4] dark:border-white/10 text-[#706052] dark:text-[#ada393]">
+                    <th className="px-3 py-2">Projet</th>
+                    <th className="px-3 py-2 text-right">Heures saisies</th>
+                    <th className="px-3 py-2 text-right">Coût temps</th>
+                    <th className="px-3 py-2 text-right">Dépenses payées</th>
+                    <th className="px-3 py-2 text-right">Factures encaissées</th>
+                    <th className="px-3 py-2 text-right">Net connu</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {projectEffortRows.map((row) => (
+                    <tr key={row.project.id} className="border-b border-[#e9e2d4]/70 dark:border-white/5">
+                      <td className="px-3 py-2 font-semibold">{row.project.title}</td>
+                      <td className="px-3 py-2 text-right font-mono">{row.hours.toLocaleString('fr-FR')}</td>
+                      <td className="px-3 py-2 text-right font-mono">{formatMga(row.laborCostMga)}</td>
+                      <td className="px-3 py-2 text-right font-mono">{formatMga(row.paidExpenseMga)}</td>
+                      <td className="px-3 py-2 text-right font-mono">{formatMga(row.receivedRevenueMga)}</td>
+                      <td className={`px-3 py-2 text-right font-mono font-bold ${row.knownNetMga < 0 ? 'text-[#c6001e]' : 'text-[#124c2a] dark:text-[#4da46b]'}`}>
+                        {formatMga(row.knownNetMga)}
+                      </td>
+                    </tr>
+                  ))}
+                  {projectEffortRows.length === 0 && (
+                    <tr><td colSpan={6} className="px-3 py-5 text-center text-[#706052]">Créez un projet pour commencer le suivi du temps et des jalons.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {canCreate && (
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              <form onSubmit={handleCreateTimeEntry} className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
+                <h3 className="font-display text-sm font-bold">Saisir le temps passé</h3>
+                <select required value={timeProjectId} onChange={(event) => setTimeProjectId(event.target.value)} className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-xs">
+                  <option value="">Choisir un projet…</option>
+                  {mealProjects.map((project) => <option key={project.id} value={project.id}>{project.code} · {project.title}</option>)}
+                </select>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="text-xs">Date
+                    <input required type="date" max={todayIso} value={timeDate} onChange={(event) => setTimeDate(event.target.value)} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2" />
+                  </label>
+                  <label className="text-xs">Durée (heures)
+                    <input required type="number" min="0.25" max="24" step="0.25" value={timeHours} onChange={(event) => setTimeHours(event.target.value)} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-mono" />
+                  </label>
+                  <label className="col-span-2 text-xs">Coût horaire indicatif (Ar, 0 si non imputé)
+                    <input required type="number" min="0" step="1" value={timeHourlyCost} onChange={(event) => setTimeHourlyCost(event.target.value)} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 font-mono" />
+                  </label>
+                </div>
+                <input required maxLength={500} value={timeDescription} onChange={(event) => setTimeDescription(event.target.value)} placeholder="Travail réalisé / activité" className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-xs" />
+                <button type="submit" disabled={!mealProjects.length || busyAction === 'add-project-time'} className="rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-4 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-50">
+                  {busyAction === 'add-project-time' ? 'Enregistrement…' : 'Enregistrer les heures'}
+                </button>
+              </form>
+
+              <form onSubmit={handleCreateMilestone} className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
+                <h3 className="font-display text-sm font-bold">Créer un jalon / livrable</h3>
+                <select required value={milestoneProjectId} onChange={(event) => setMilestoneProjectId(event.target.value)} className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-xs">
+                  <option value="">Choisir un projet…</option>
+                  {mealProjects.map((project) => <option key={project.id} value={project.id}>{project.code} · {project.title}</option>)}
+                </select>
+                <input required maxLength={160} value={milestoneTitle} onChange={(event) => setMilestoneTitle(event.target.value)} placeholder="Jalon / livrable attendu" className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-xs" />
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="text-xs">Date cible
+                    <input required type="date" value={milestoneDueDate} onChange={(event) => setMilestoneDueDate(event.target.value)} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2" />
+                  </label>
+                  <label className="text-xs">Responsable
+                    <input required maxLength={120} value={milestoneResponsible} onChange={(event) => setMilestoneResponsible(event.target.value)} className="mt-1 w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2" />
+                  </label>
+                </div>
+                <input maxLength={500} value={milestoneNotes} onChange={(event) => setMilestoneNotes(event.target.value)} placeholder="Notes (facultatif)" className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-xs" />
+                <button type="submit" disabled={!mealProjects.length || busyAction === 'add-project-milestone'} className="rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-4 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-50">
+                  {busyAction === 'add-project-milestone' ? 'Création…' : 'Créer le jalon'}
+                </button>
+              </form>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <section className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
+              <h3 className="font-display text-sm font-bold">Jalons & livrables</h3>
+              {filteredMilestones.length === 0 ? (
+                <p className="text-xs text-[#706052]">Aucun jalon enregistré pour ce filtre.</p>
+              ) : filteredMilestones.map((milestone) => {
+                const isLate = isProjectMilestoneOverdue(milestone.dueDate, milestone.status, todayIso);
+                const status = isLate ? 'En retard' : milestone.status;
+                return (
+                  <div key={milestone.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e9e2d4]/70 dark:border-white/5 py-3">
+                    <div className="min-w-[180px]">
+                      <div className="font-semibold text-xs">{milestone.title}</div>
+                      <div className="mt-1 text-[10px] text-[#706052] dark:text-[#ada393]">{milestone.projectName} · {milestone.responsible} · cible {milestone.dueDate}</div>
+                      {milestone.deliveredAt && <div className="text-[10px] text-[#124c2a] dark:text-[#4da46b]">Terminé le {milestone.deliveredAt}</div>}
+                    </div>
+                    {canUpdate ? (
+                      <select
+                        aria-label={`Statut du jalon ${milestone.title}`}
+                        value={milestone.status}
+                        disabled={busyAction === `milestone-${milestone.id}`}
+                        onChange={(event) => void onRunAction(`milestone-${milestone.id}`, `/api/v1/projects/operations/milestones/${milestone.id}`, 'PATCH', { status: event.target.value })}
+                        className={`rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#140e0a] px-2.5 py-1 text-xs font-semibold ${isLate ? 'text-[#c6001e]' : ''}`}
+                      >
+                        <option value="Planifié">Planifié</option>
+                        <option value="En cours">En cours</option>
+                        <option value="Terminé">Terminé</option>
+                      </select>
+                    ) : <span className="text-xs font-semibold">{status}</span>}
+                  </div>
+                );
+              })}
+            </section>
+
+            <section className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-3">
+              <h3 className="font-display text-sm font-bold">Dernières saisies de temps</h3>
+              {filteredTimeEntries.length === 0 ? (
+                <p className="text-xs text-[#706052]">Aucune heure enregistrée pour ce filtre.</p>
+              ) : filteredTimeEntries.slice(0, 30).map((entry) => (
+                <div key={entry.id} className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e9e2d4]/70 dark:border-white/5 py-2.5 text-xs">
+                  <div>
+                    <div className="font-semibold">{entry.projectName} · {entry.memberName}</div>
+                    <div className="mt-1 text-[10px] text-[#706052] dark:text-[#ada393]">{entry.workDate} · {entry.description}</div>
+                  </div>
+                  <div className="text-right font-mono">
+                    <div>{entry.hours.toLocaleString('fr-FR')} h</div>
+                    <div className="text-[10px] text-[#706052]">{formatMga(entry.totalCostMga)}</div>
+                  </div>
+                </div>
+              ))}
+            </section>
+          </div>
+        </div>
+      )}
 
       {/* =================================================================== */}
       {/* TAB 1: STRUCTURED PROJECTS & ACTIVITIES (ACT-01, ACT-02...)         */}

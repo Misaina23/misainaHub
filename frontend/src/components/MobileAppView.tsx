@@ -846,9 +846,9 @@ export const MobileAppView: React.FC<MobileAppViewProps> = ({
             <div className="rounded-2xl border border-[#e9e2d4] dark:border-white/12 bg-[#f6f2e7] dark:bg-[#1e1712] p-3.5 space-y-1">
               <div className="text-xs font-bold">Application Mobile vs Plateforme Web</div>
               <p className="text-[11px] text-[#706052] dark:text-[#ada393] leading-relaxed">
-                La plateforme web administre la comptabilité PCG 2005, les stocks et Big Data IA.
-                Cette app mobile est dédiée au quotidien employé, au poste de sécurité et aux
-                échanges rapides.
+                La plateforme web suit les financements, dépenses, stocks et indicateurs BI à partir
+                des données saisies. Cette app mobile est dédiée au quotidien employé, au poste de
+                sécurité et aux échanges rapides.
               </p>
             </div>
 

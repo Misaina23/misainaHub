@@ -1,36 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Archive, Check, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { SELECTABLE_ERP_MODULES } from '../data/modules';
-import type { ErpModuleKey } from '../types/erp';
 import { apiUrl } from '../api';
-import { PLATFORM_PLANS, type PlatformPlanId } from '../../../shared/platformPlans.ts';
-
-interface PlatformOrganization {
-  id: string;
-  name: string;
-  structureType: string;
-  city: string;
-  ownerEmail: string;
-  createdAt: string;
-  status: 'pending' | 'active' | 'suspended' | 'rejected' | 'archived';
-  plan: PlatformPlanId;
-  subscriptionStatus: 'trial' | 'pending' | 'paid' | 'overdue';
-  subscriptionAmountMga: number;
-  subscriptionExpiresAt: string;
-  paymentReference: string;
-  paymentPhone: string;
-  mvolaStatus: string;
-  paymentCorrelationId: string;
-  adminNote: string;
-  enabledModules: ErpModuleKey[];
-  memberCount: number;
-}
+import { PLATFORM_PLANS } from '../../../shared/platformPlans.ts';
+import {
+  parsePlatformOrganizationsPayload,
+  type PlatformOrganizationSummary,
+} from '../utils/platformOrganizationsPayload';
 
 const API = apiUrl('/api/v1/platform/organizations');
 
 export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken }) => {
-  const [organizations, setOrganizations] = useState<PlatformOrganization[]>([]);
-  const [subscriptionAlerts, setSubscriptionAlerts] = useState<PlatformOrganization[]>([]);
+  const [organizations, setOrganizations] = useState<PlatformOrganizationSummary[]>([]);
+  const [subscriptionAlerts, setSubscriptionAlerts] = useState<PlatformOrganizationSummary[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -39,14 +21,18 @@ export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken
     const response = await fetch(API, {
       headers: { Authorization: `Bearer ${authToken}` },
     });
-    const payload = (await response.json()) as
-      | { organizations: PlatformOrganization[]; subscriptionAlerts: PlatformOrganization[] }
-      | { error: string };
-    if (!response.ok || !('organizations' in payload)) {
-      throw new Error('error' in payload ? payload.error : 'Chargement des organisations impossible.');
+    const rawPayload: unknown = await response.json();
+    if (!response.ok) {
+      if (typeof rawPayload === 'object' && rawPayload !== null &&
+          'error' in rawPayload && typeof rawPayload.error === 'string') {
+        throw new Error(rawPayload.error);
+      }
+      throw new Error('Chargement des organisations impossible.');
     }
+    const payload = parsePlatformOrganizationsPayload(rawPayload);
     setOrganizations(payload.organizations);
     setSubscriptionAlerts(payload.subscriptionAlerts);
+    if (payload.warning) setError(payload.warning);
   }, [authToken]);
 
   useEffect(() => {
@@ -67,7 +53,7 @@ export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken
         },
         body: JSON.stringify(patch),
       });
-      const payload = (await response.json()) as { organization?: PlatformOrganization; error?: string };
+      const payload = (await response.json()) as { organization?: PlatformOrganizationSummary; error?: string };
       if (!response.ok || !payload.organization) {
         throw new Error(payload.error || 'Modification impossible.');
       }
@@ -90,7 +76,7 @@ export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken
         },
       });
       const payload = (await response.json()) as
-        | { organization: PlatformOrganization }
+        | { organization: PlatformOrganizationSummary }
         | { error: string };
       if (!response.ok || !('organization' in payload)) {
         throw new Error('error' in payload ? payload.error : 'Vérification MVola impossible.');
@@ -103,7 +89,7 @@ export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken
     }
   };
 
-  const archiveOrganization = async (org: PlatformOrganization) => {
+  const archiveOrganization = async (org: PlatformOrganizationSummary) => {
     if (!window.confirm(`Archiver l’espace « ${org.name} » ? Sa connexion sera coupée, ses données conservées.`)) {
       return;
     }
@@ -113,7 +99,7 @@ export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken
     });
   };
 
-  const deleteOrganization = async (org: PlatformOrganization) => {
+  const deleteOrganization = async (org: PlatformOrganizationSummary) => {
     const confirmedName = window.prompt(
       `Cette action efface définitivement toutes les données de « ${org.name} ».\nPour confirmer, saisis exactement le nom de l’organisation.`
     );
@@ -144,7 +130,7 @@ export const PlatformAdminModule: React.FC<{ authToken: string }> = ({ authToken
 
   const updateLocalOrganization = (
     id: string,
-    patch: Partial<PlatformOrganization>
+    patch: Partial<PlatformOrganizationSummary>
   ) => {
     setOrganizations((current) =>
       current.map((org) => (org.id === id ? { ...org, ...patch } : org))

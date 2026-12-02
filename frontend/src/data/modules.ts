@@ -11,7 +11,7 @@ export const SELECTABLE_ERP_MODULES: SelectableErpModule[] = [
   {
     key: 'hr',
     label: 'RH & Paie Malgache',
-    description: 'Employés, congés, bulletins CNaPS, OSTIE, FMFP et IRSA.',
+    description: 'Dossiers employés, congés, présences et calcul indicatif de paie à partir des données saisies.',
     moduleGroup: 'RH & Paie',
   },
   {
@@ -23,25 +23,25 @@ export const SELECTABLE_ERP_MODULES: SelectableErpModule[] = [
   {
     key: 'inventory',
     label: 'Achats & Stocks',
-    description: 'Fournisseurs, bons de commande et dépôts multi-entrepôts.',
+    description: 'Commandes fournisseurs, réceptions partielles, mouvements de stock tracés et rapprochement exact des factures avant création d’une dépense engagée.',
     moduleGroup: 'Achats & Stocks',
   },
   {
     key: 'projects',
-    label: 'Projets & Kanban',
-    description: 'Cadre MEAL (indicateurs, baseline, cibles, redevabilité) et suivi Kanban d’activités.',
+    label: 'Projets MEAL & Kanban',
+    description: 'Projets et activités MEAL, tableau Kanban, temps passé, jalons/livrables, suivi budgétaire et estimation des flux connus.',
     moduleGroup: 'Projets & MEAL',
   },
   {
     key: 'finance',
-    label: 'Finance & Juridique',
-    description: 'Comptabilité PCG 2005, contrats, conformité et audit.',
+    label: 'Finance, Subventions & Juridique',
+    description: 'Suivi opérationnel des financements et dépenses en Ariary avec export CSV, budgets bailleurs/projets, contrats, échéances NIF/STAT et journal d’audit.',
     moduleGroup: 'Finance & Juridique',
   },
   {
     key: 'bigdata',
     label: 'Big Data & Prévisions BI',
-    description: 'Pipelines CDC temps réel, prévisions 90j et détection d’anomalies.',
+    description: 'Indicateurs ERP, scénario de flux à 90 jours, contrôles opérationnels et analyse Excel/CSV.',
     moduleGroup: 'Big Data & BI',
   },
   {

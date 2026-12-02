@@ -23,6 +23,7 @@ import {
 import type { BigDataChartSpec, BigDataDataset, ErpStatePayload } from '../types/erp';
 import { buildBigDataPivot, type PivotAggregation } from '../utils/bigdataPivot';
 import { buildBigDataWorkbook } from '../utils/bigdataWorkbook';
+import { formatBiCalculatedAt } from '../utils/formatBiCalculatedAt';
 
 interface BigDataAiModuleProps {
   erpState: ErpStatePayload;
@@ -575,6 +576,9 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
     const missing = activeDataset.columns.reduce((sum, column) => sum + column.nullCount, 0);
     return Math.max(0, Math.round(((cells - Math.min(missing, cells)) / cells) * 100));
   }, [activeDataset]);
+  const operationalReport = erpState.bigData;
+  const formatMga = (value: number) => `${Math.round(value).toLocaleString('fr-FR')} Ar`;
+  const reportCalculatedAt = formatBiCalculatedAt(operationalReport?.calculatedAt);
 
   return (
     <div className="space-y-6">
@@ -615,6 +619,174 @@ export const BigDataAiModule: React.FC<BigDataAiModuleProps> = ({
           </span>
         )}
       </div>
+
+      <section
+        aria-labelledby="operational-bi-heading"
+        className="rounded-2xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 sm:p-6 space-y-5"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h3 id="operational-bi-heading" className="font-display text-lg font-bold">
+              Pilotage de vos données ERP
+            </h3>
+            <p className="text-xs text-[#706052] dark:text-[#ada393]">
+              Indicateurs calculés à partir des factures, engagements, effectifs et stocks enregistrés.
+            </p>
+          </div>
+          <span className="text-[11px] text-[#706052] dark:text-[#ada393]">
+            Actualisé le {reportCalculatedAt}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          {[
+            {
+              label: 'Factures payées · cumul',
+              value: formatMga(operationalReport.paidInvoiceTotalMga),
+              detail: 'Factures au statut payé',
+            },
+            {
+              label: 'Créances ouvertes',
+              value: formatMga(operationalReport.outstandingReceivablesMga),
+              detail: `${operationalReport.openInvoiceCount} facture(s) en attente ou en retard`,
+            },
+            {
+              label: 'Masse salariale brute · mois',
+              value: formatMga(operationalReport.monthlyGrossPayrollMga),
+              detail: `${operationalReport.activeEmployeeCount} employé(s) actif(s)`,
+            },
+            {
+              label: 'Engagements non réglés',
+              value: formatMga(operationalReport.openCommitmentsMga),
+              detail: 'Dépenses au statut « Engagée »',
+            },
+          ].map((metric) => (
+            <div
+              key={metric.label}
+              className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-[#fcf7e8]/60 dark:bg-[#140e0a] p-4"
+            >
+              <div className="text-xs text-[#706052] dark:text-[#ada393]">{metric.label}</div>
+              <div className="mt-2 font-mono text-lg sm:text-xl font-bold tabular-nums">
+                {metric.value}
+              </div>
+              <div className="mt-1 text-[11px] text-[#706052] dark:text-[#ada393]">
+                {metric.detail}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 p-4 space-y-4">
+            <div>
+              <h4 className="text-sm font-bold">Scénario de flux connus à 90 jours</h4>
+              <p className="mt-1 text-[11px] text-[#706052] dark:text-[#ada393]">
+                Estimation arithmétique, pas une prévision IA ni un solde bancaire.
+              </p>
+            </div>
+            <div className="space-y-2 text-xs">
+              <div className="flex justify-between gap-3">
+                <span>Factures en attente dues sous 90 jours</span>
+                <strong className="font-mono tabular-nums">
+                  {formatMga(operationalReport.receivablesDue90dMga)}
+                </strong>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span>Engagements non réglés recensés</span>
+                <strong className="font-mono tabular-nums">
+                  − {formatMga(operationalReport.openCommitmentsMga)}
+                </strong>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span>Paie 90 j estimée (brut + 19 % employeur)</span>
+                <strong className="font-mono tabular-nums">
+                  − {formatMga(operationalReport.projectedPayrollCost90dMga)}
+                </strong>
+              </div>
+              <div className="flex justify-between gap-3 border-t border-[#e9e2d4] dark:border-white/10 pt-2 font-bold">
+                <span>Flux net documenté, hors solde initial</span>
+                <strong
+                  className={`font-mono tabular-nums ${
+                    operationalReport.projectedNetFlows90dMga < 0
+                      ? 'text-[#c6001e]'
+                      : 'text-[#124c2a] dark:text-[#4da46b]'
+                  }`}
+                >
+                  {formatMga(operationalReport.projectedNetFlows90dMga)}
+                </strong>
+              </div>
+            </div>
+            <p className="text-[11px] leading-relaxed text-[#706052] dark:text-[#ada393]">
+              Le calcul exclut les factures déjà en retard des encaissements attendus, ainsi que les ventes futures,
+              les financements non datés et le solde de trésorerie initial. Il suppose que l’effectif actif et les
+              engagements recensés restent inchangés.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-sm font-bold">Contrôles opérationnels</h4>
+              <span className="text-[11px] text-[#706052] dark:text-[#ada393]">
+                Règles déterministes · pas une détection IA
+              </span>
+            </div>
+            <div className="space-y-2">
+              {operationalReport.anomalyAlerts.map((alert, index) => (
+                <div
+                  key={`${alert.domain}-${index}`}
+                  className={`rounded-lg border px-3 py-2.5 text-xs ${
+                    alert.severity === 'critical'
+                      ? 'border-[#c6001e]/30 bg-[#c6001e]/5'
+                      : alert.severity === 'warning'
+                        ? 'border-[#c2400c]/30 bg-[#c2400c]/5'
+                        : 'border-[#e9e2d4] dark:border-white/10 bg-[#fcf7e8]/60 dark:bg-[#140e0a]'
+                  }`}
+                >
+                  <div className="font-semibold">{alert.domain}</div>
+                  <p className="mt-0.5 text-[#706052] dark:text-[#ada393]">{alert.message}</p>
+                </div>
+              ))}
+            </div>
+            <div className="text-[11px] text-[#706052] dark:text-[#ada393]">
+              {operationalReport.overdueInvoiceCount} facture(s) en retard · {operationalReport.lowStockCount} référence(s)
+              sous seuil de stock
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 p-4 space-y-3">
+          <div>
+            <h4 className="text-sm font-bold">Répartition des factures payées par canal</h4>
+            <p className="mt-1 text-[11px] text-[#706052] dark:text-[#ada393]">
+              Basée uniquement sur les factures marquées payées dans cet espace.
+            </p>
+          </div>
+          {operationalReport.channelDistribution.length ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {operationalReport.channelDistribution.map((channel) => (
+                <div key={channel.channel} className="space-y-1">
+                  <div className="flex justify-between gap-2 text-xs">
+                    <span>{channel.channel}</span>
+                    <span className="font-mono tabular-nums">
+                      {formatMga(channel.totalMga)} · {channel.sharePercent} %
+                    </span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-[#f6f2e7] dark:bg-[#2a221d]">
+                    <div
+                      className="h-full rounded-full bg-[#c2400c] dark:bg-[#ef6c22]"
+                      style={{ width: `${channel.sharePercent}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-[#706052] dark:text-[#ada393]">
+              Aucun encaissement de facture confirmé à analyser pour le moment.
+            </p>
+          )}
+        </div>
+      </section>
 
       {uploadError && (
         <div className="rounded-lg border border-[#c6001e]/40 bg-[#c6001e]/10 px-4 py-3 text-xs sm:text-sm text-[#c6001e]">

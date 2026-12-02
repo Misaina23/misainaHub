@@ -14,7 +14,11 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:bigdata": "tsx --test frontend/src/utils/bigdataPivot.test.ts"
+    "test:bigdata": "tsx --test frontend/src/utils/bigdataPivot.test.ts frontend/src/utils/formatBiCalculatedAt.test.ts backend/shared/bigdataAnalytics.test.ts",
+    "test:purchasing": "tsx --test backend/shared/purchaseWorkflow.test.ts",
+    "test:finance": "tsx --test frontend/src/utils/paymentReconciliation.test.ts frontend/src/utils/financeCsv.test.ts",
+    "test:projects": "tsx --test frontend/src/utils/projectMetrics.test.ts",
+    "test:platform-admin": "tsx --test frontend/src/utils/platformOrganizationsPayload.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

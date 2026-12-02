@@ -8,7 +8,9 @@ import {
   FileText,
   Lock,
   Plus,
+  RefreshCw,
   TrendingUp,
+  UploadCloud,
   UserPlus,
   Users,
   X,
@@ -16,6 +18,12 @@ import {
 } from 'lucide-react';
 import type { CrmLead, ErpStatePayload, Invoice, SalesQuote } from '../types/erp';
 import { formatMga } from '../utils/madagascarTax';
+import {
+  parsePaymentStatementCsv,
+  reconcilePaymentStatement,
+  type ReconciliationRow,
+  type StatementTransaction,
+} from '../utils/paymentReconciliation';
 import { PaginatedTableBody } from './PaginatedTableBody';
 
 export interface SalesQuickPrefill {
@@ -46,7 +54,7 @@ interface SalesCrmModuleProps {
   onNavigateDocuments: () => void;
 }
 
-type SalesTab = 'invoices' | 'quotes' | 'crm';
+type SalesTab = 'invoices' | 'reconciliation' | 'quotes' | 'crm';
 type PaymentMethod = Invoice['paymentMethod'];
 
 const PAYMENT_METHODS: PaymentMethod[] = [
@@ -102,6 +110,9 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
   >([]);
   const [payMethodByInv, setPayMethodByInv] = useState<Record<string, PaymentMethod>>({});
   const [payRefByInv, setPayRefByInv] = useState<Record<string, string>>({});
+  const [statementTransactions, setStatementTransactions] = useState<StatementTransaction[]>([]);
+  const [statementFileName, setStatementFileName] = useState('');
+  const [statementError, setStatementError] = useState('');
 
   // Quote form state
   const [showQuoteForm, setShowQuoteForm] = useState(false);
@@ -219,6 +230,45 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
       wonLeadsCount,
     };
   }, [erpState.invoices, quotes, leads]);
+
+  const reconciliationRows = useMemo(
+    () =>
+      reconcilePaymentStatement(
+        statementTransactions,
+        erpState.clientPaymentSubmissions || []
+      ),
+    [statementTransactions, erpState.clientPaymentSubmissions]
+  );
+
+  const importPaymentStatement = async (file?: File) => {
+    if (!file) return;
+    setStatementError('');
+    if (file.size > 10 * 1024 * 1024) {
+      setStatementError('Le relevé dépasse la taille maximale autorisée de 10 Mo.');
+      return;
+    }
+    try {
+      const transactions = parsePaymentStatementCsv(await file.text());
+      setStatementTransactions(transactions);
+      setStatementFileName(file.name);
+    } catch (error) {
+      setStatementTransactions([]);
+      setStatementFileName('');
+      setStatementError(
+        error instanceof Error ? error.message : 'Impossible de lire ce relevé CSV.'
+      );
+    }
+  };
+
+  const reconcileSubmission = (row: ReconciliationRow) => {
+    if (row.status !== 'matched' || !row.submission) return;
+    return onRunAction(
+      `reconcile-payment-${row.submission.id}`,
+      `/api/v1/sales/client-payment-submissions/${row.submission.id}`,
+      'PATCH',
+      { status: 'accepted' }
+    );
+  };
 
   const filteredInvoices = useMemo(() => {
     if (invFilter === 'ALL') return erpState.invoices;
@@ -477,6 +527,11 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
         {(
           [
             { id: 'invoices', label: `Factures & Encaissements (${erpState.invoices.length})`, icon: CreditCard },
+            {
+              id: 'reconciliation',
+              label: `Rapprochement Mobile Money (${(erpState.clientPaymentSubmissions || []).filter((item) => item.status === 'pending').length})`,
+              icon: RefreshCw,
+            },
             { id: 'quotes', label: `Devis & Proforma (${quotes.length})`, icon: FileText },
             { id: 'crm', label: `Pipeline CRM & Prospects (${leads.length})`, icon: Users },
           ] as const
@@ -1089,6 +1144,127 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {activeTab === 'reconciliation' && (
+        <section className="space-y-5">
+          <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="max-w-3xl space-y-1">
+                <h3 className="font-display text-base font-bold">Rapprochement du relevé Mobile Money</h3>
+                <p className="text-xs text-[#706052] dark:text-[#ada393]">
+                  Importez un relevé CSV MVola, Orange Money ou Airtel Money. Les transactions sont rapprochées des paiements déclarés par les clients selon la référence et le montant exact ; si l’opérateur figure dans le relevé, il doit aussi correspondre. L’import reste dans votre navigateur.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 rounded-lg bg-[#c2400c] dark:bg-[#ef6c22] px-4 py-2.5 text-xs font-semibold text-[#fefcf4] dark:text-[#1a0b05] cursor-pointer">
+                <UploadCloud className="w-4 h-4" />
+                Importer un relevé CSV
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="sr-only"
+                  onChange={(event) => {
+                    void importPaymentStatement(event.currentTarget.files?.[0]);
+                    event.currentTarget.value = '';
+                  }}
+                />
+              </label>
+            </div>
+            <p className="text-[11px] text-[#706052] dark:text-[#ada393]">
+              Colonnes attendues : <span className="font-mono">reference</span> et <span className="font-mono">amount</span>. Colonnes reconnues en option : <span className="font-mono">operator</span>, <span className="font-mono">paymentMethod</span> ou <span className="font-mono">canal</span>. CSV séparé par virgule, point-virgule ou tabulation.
+            </p>
+            {statementFileName && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#fcf7e8] dark:bg-[#140e0a] px-3 py-2 text-xs">
+                <span>Relevé chargé : <strong>{statementFileName}</strong> · {statementTransactions.length} transaction(s)</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatementTransactions([]);
+                    setStatementFileName('');
+                    setStatementError('');
+                  }}
+                  className="text-[#c2400c] dark:text-[#ef6c22] font-semibold cursor-pointer"
+                >
+                  Effacer le relevé
+                </button>
+              </div>
+            )}
+            {statementError && (
+              <p role="alert" className="rounded-lg border border-[#c6001e]/30 bg-[#c6001e]/5 px-3 py-2 text-xs text-[#a00018] dark:text-[#ff8795]">
+                {statementError}
+              </p>
+            )}
+          </div>
+
+          {statementTransactions.length > 0 && (
+            <div className="rounded-xl border border-[#e9e2d4] dark:border-white/10 bg-white dark:bg-[#1e1712] overflow-x-auto">
+              <table className="w-full text-xs sm:text-sm text-left">
+                <thead>
+                  <tr className="border-b border-[#e9e2d4] dark:border-white/10 bg-[#fcf7e8] dark:bg-[#18120e] text-[#706052] dark:text-[#ada393]">
+                    <th className="px-4 py-3 font-medium">Ligne / Référence</th>
+                    <th className="px-4 py-3 font-medium text-right">Montant</th>
+                    <th className="px-4 py-3 font-medium">Paiement client</th>
+                    <th className="px-4 py-3 font-medium">Résultat</th>
+                    <th className="px-4 py-3 font-medium text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reconciliationRows.map((row) => {
+                    const statusLabels: Record<typeof row.status, string> = {
+                      matched: 'Correspondance exacte',
+                      unmatched: 'Aucun paiement déclaré',
+                      ambiguous: 'Référence non unique',
+                      'amount-mismatch': 'Montant différent',
+                      'method-mismatch': 'Opérateur différent',
+                      'already-processed': 'Déjà traité',
+                      duplicate: 'Doublon dans le relevé',
+                    };
+                    const actionKey = row.submission
+                      ? `reconcile-payment-${row.submission.id}`
+                      : '';
+                    return (
+                      <tr key={`${row.transaction.rowNumber}-${row.transaction.reference}`} className="border-b border-[#e9e2d4]/70 dark:border-white/5">
+                        <td className="px-4 py-3">
+                          <div className="font-mono font-semibold">{row.transaction.reference}</div>
+                          <div className="mt-0.5 text-[10px] text-[#706052] dark:text-[#ada393]">
+                            Ligne {row.transaction.rowNumber}
+                            {row.transaction.paymentMethod ? ` · ${row.transaction.paymentMethod}` : ''}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums">{formatMga(row.transaction.amountMga)}</td>
+                        <td className="px-4 py-3">
+                          {row.submission ? (
+                            <>
+                              <div className="font-semibold">{row.submission.memberName}</div>
+                              <div className="text-[10px] text-[#706052] dark:text-[#ada393]">{row.submission.invoiceNumber}</div>
+                            </>
+                          ) : <span className="text-[#706052] dark:text-[#ada393]">—</span>}
+                        </td>
+                        <td className={`px-4 py-3 font-semibold ${row.status === 'matched' ? 'text-[#124c2a] dark:text-[#4da46b]' : 'text-[#9a4f00] dark:text-[#ffb15c]'}`}>
+                          {statusLabels[row.status]}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {row.status === 'matched' && row.submission ? (
+                            canInvoiceApprove ? (
+                              <button
+                                type="button"
+                                disabled={busyAction === actionKey}
+                                onClick={() => void reconcileSubmission(row)}
+                                className="rounded bg-[#124c2a] dark:bg-[#4da46b] px-2.5 py-1.5 text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50"
+                              >
+                                {busyAction === actionKey ? 'Validation…' : 'Valider le paiement'}
+                              </button>
+                            ) : <span className="text-[11px] text-[#706052]">Approbation requise</span>
+                          ) : <span className="text-[11px] text-[#706052] dark:text-[#ada393]">Aucune action automatique</span>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       )}
 
       {/* TAB 2: QUOTES / PROFORMA */}

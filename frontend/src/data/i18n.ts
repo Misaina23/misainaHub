@@ -16,58 +16,58 @@ export function getLocalizedDomains(lang: AppLang): BusinessDomain[] {
   const enMap: Record<string, { name: string; summary: string; modules: string[] }> = {
     'rh-paie': {
       name: 'Human Resources & Payroll',
-      summary: 'Employee records, contracts, leave balances, attendance, expenses, and automatic CNaPS, OSTIE, FMFP, and IRSA payroll.',
-      modules: ['Employee records', 'IRSA / CNaPS / OSTIE payslips', 'Leave & balances', 'Biometric attendance', 'Expense claims', 'Training & Reviews'],
+      summary: 'Employee records, contracts, leave balances, attendance, expense records, and payroll calculations based on entered data.',
+      modules: ['Employee records', 'Payroll calculation', 'Leave & balances', 'Attendance records', 'Expense records', 'Training sessions'],
     },
     'ventes-crm': {
       name: 'Sales, CRM & Invoicing',
-      summary: 'Sales pipeline, rentals and transport requests, quotes, Ariary invoices with 20% VAT, and Mobile Money collections.',
-      modules: ['Lead pipeline', 'Quotes & Sales orders', 'Rentals & transport', 'Ariary invoicing (VAT)', 'Mobile Money', 'Automated reminders'],
+      summary: 'Lead pipeline, quotes, Ariary invoices with 20% VAT, customer-declared payments, and customer requests.',
+      modules: ['Lead pipeline', 'Proforma quotes', 'Ariary invoicing (VAT)', 'Declared and reviewed payments', 'CSV statement matching', 'Registered customer requests'],
     },
     'achats-stocks': {
       name: 'Purchasing, Suppliers & Inventory',
-      summary: 'Purchase requests, vendor quotes, goods receipts, invoice matching, and real-time multi-warehouse tracking.',
-      modules: ['Multi-warehouse SKU catalog', 'Critical threshold alerts', 'Vendor purchase orders', 'Goods receipts', 'WAC / FIFO valuation', 'Cycle counts'],
+      summary: 'SKU catalog across three warehouses, supplier orders, traceable partial receipts, and exact invoice matching before creating a committed expense.',
+      modules: ['SKU catalog across three warehouses', 'Low-stock alerts', 'Supplier purchase orders', 'Traceable partial receipts', 'Purchase cost per line', 'Exact invoice-to-received-order matching', 'Committed expense after matching'],
     },
     'finance-compta': {
-      name: 'Finance & PCG 2005 Accounting',
-      summary: 'Madagascar PCG 2005 chart of accounts, sub-ledgers, multi-bank treasury, fixed assets, and fiscal year closing.',
-      modules: ['Auto sales/purchase entries', 'Bank & cash treasury', 'Mobile Money reconciliation', 'Fixed assets', 'Trial balance & ledger', 'VAT / Tax filings'],
+      name: 'Finance, Grants & Legal',
+      summary: 'Operational tracking of MGA funding and expenses, CSV exports, budgets by donor/project, contracts, audit trail, and NIF/STAT expiry dates.',
+      modules: ['Received and committed funding', 'Expenses by donor and project', 'Export recorded data as CSV', 'Contract register and renewals', 'NIF / STAT expiry dates', 'Audit trail'],
     },
     'projets-kanban': {
-      name: 'Projects, Sprints & Kanban',
-      summary: 'MEAL framework (indicators, baseline, targets, accountability), collaborative Kanban boards, and mission tracking.',
-      modules: ['MEAL Indicators & Baselines', 'Target progress & MoV', 'Collaborative Kanban boards', 'Accountability & Learning logs', 'Team workload', 'Progress reports'],
+      name: 'Projects, MEAL & Kanban',
+      summary: 'MEAL projects, Kanban activities, time entries, milestones/deliverables, budget tracking, and known net estimates based on recorded data.',
+      modules: ['MEAL projects and activities', 'Field Kanban board', 'Time entries and indicative hourly cost', 'Milestones and due dates', 'Linked budgets and expenses', 'Progress reports'],
     },
     juridique: {
       name: 'Legal & Compliance',
-      summary: 'Commercial contract register, NIF/STAT renewals, litigation tracking, IP, and corporate governance.',
-      modules: ['Contract register', 'Renewal alerts', 'Litigation files', 'NIF / STAT / RCS compliance', 'Board minutes', 'Intellectual property'],
+      summary: 'Contract register and status, organization-entered NIF/STAT expiry dates, and audit history.',
+      modules: ['Contract register', 'Contract status and dates', 'Manually entered NIF / STAT expiry dates', 'Audit history'],
     },
     'pilotage-bi': {
       name: 'Big Data, BI & Forecasting',
-      summary: 'Real-time CDC pipelines, analytical lakehouse, 90-day Ariary cashflow forecasts, and automated anomaly detection.',
-      modules: ['CDC bigdata_svc pipelines', '90-day cashflow forecast', 'IRSA hiring simulations', 'Product margin analytics', 'PDF/CSV accounting export', 'Anomaly alerts'],
+      summary: 'Indicators calculated from invoices, employees, inventory, and commitments, a 90-day known-flows scenario, and Excel/CSV analysis.',
+      modules: ['Paid invoices and receivables', 'Payroll and commitments', '90-day known-flows scenario', 'Overdue invoice and low-stock alerts', 'Pivot tables and charts', 'Import, quality checks, and Excel/CSV export'],
     },
     'logistique-parc': {
-      name: 'Logistics & Fleet Management',
-      summary: 'Equipment tracking, internal loans, mileage logs, preventive maintenance, and fuel allocations.',
-      modules: ['Cars & motorbikes fleet', 'Maintenance logs', 'Fuel & tax stickers', 'IT equipment loans', 'General services'],
+      name: 'Inventory & Goods Receipts',
+      summary: 'Track stock items across three warehouses and review receipts and stock movements.',
+      modules: ['Multi-warehouse SKU catalog', 'Stock movement history', 'Goods receipts with purchase cost'],
     },
     'offres-messagerie': {
-      name: 'Catalogs & Internal Messaging',
-      summary: 'Unified product/service sheets, B2B/B2C price lists, and contextual messaging tied to records.',
-      modules: ['MGA price lists', 'Invoice/project threads', 'Email & SMS templates', 'Approval alerts', 'Online quote sharing', 'Client portal'],
+      name: 'Notifications & Document Exchange',
+      summary: 'Internal activity notifications, document exchange, and customer requests.',
+      modules: ['Activity notifications', 'Document exchange', 'Document review workflows', 'Registered customer requests'],
     },
     'programme-jeunesse': {
-      name: 'Youth & Talent Program',
-      summary: 'Intern management, micro-tasks, bonus wallets, Mobile Money payouts, and ambassador networks.',
-      modules: ['Young talent pool', 'Missions & Micro-tasks', 'Payout wallets', 'Verified MVola withdrawals', 'Ambassador tracking', 'Internship certificates'],
+      name: 'Training & Mutual Aid',
+      summary: 'Training sessions, participant enrollment and attendance, plus project-linked donations and distributions.',
+      modules: ['Training catalog', 'Enrollment and attendance', 'Donation and distribution programs', 'Links to projects and MEAL indicators'],
     },
     'gouvernance-donnees': {
       name: 'Data Governance & Quality',
-      summary: 'HR access controls, business data consistency checks, and workspace action logging.',
-      modules: ['HR access controls', 'NIF/SKU duplicate check', 'Action audit trail', 'Local JSON storage', 'Organization-level isolation', 'Local exports'],
+      summary: 'Role-based permissions, audit logs for recorded actions, organization isolation, and targeted consistency checks.',
+      modules: ['Role/action permissions', 'Timestamped audit logs', 'Organization-level isolation', 'Targeted consistency checks'],
     },
     'locations-transport': {
       name: 'Rentals & Transport',
@@ -76,7 +76,7 @@ export function getLocalizedDomains(lang: AppLang): BusinessDomain[] {
     },
     'admin-rbac': {
       name: 'Admin, RBAC & Audit Trail',
-      summary: 'Granular role and action access control, secure sessions, and full audit logging on every mutation.',
+      summary: 'Granular role and action access control, expiring sessions, and audit logs for recorded actions.',
       modules: ['Role & permission matrix', 'Timestamped audit logs', 'Expiring sessions', 'Multi-organization isolation', 'Resource/action checks', 'API health status'],
     },
   };
@@ -91,13 +91,13 @@ export function getLocalizedTargetProfiles(lang: AppLang) {
   return [
     {
       title: 'Small Businesses & Retail',
-      description: 'Quotes, Ariary invoices, POS cash register, and treasury: replace scattered notebooks and spreadsheets.',
-      scope: 'Sales · Inventory · Treasury',
+      description: 'Leads, proforma quotes, Ariary invoices, and customer-declared payments in one workspace.',
+      scope: 'CRM · Quotes · Invoicing',
     },
     {
       title: 'Structured SMEs',
-      description: 'CNaPS/OSTIE/IRSA payroll, HR, purchasing, and PCG 2005 accounting in one modular ERP.',
-      scope: 'Payroll · HR · Purchasing · Accounting',
+      description: 'Employee records, leave requests, payroll calculations based on entered data, and team administration.',
+      scope: 'Payroll · HR · Team',
     },
     {
       title: 'Startups & Agencies',
@@ -106,13 +106,13 @@ export function getLocalizedTargetProfiles(lang: AppLang) {
     },
     {
       title: 'NGOs & Associations',
-      description: 'Rigorous donor MEAL tracking, justified expenses, field teams across regions, and legal compliance.',
-      scope: 'MEAL · Aid & Training · Compliance',
+      description: 'Donor-funded projects, indicators, distributions, expenses, and administrative expiry dates entered in the workspace.',
+      scope: 'MEAL · Aid & Training · Finance',
     },
     {
       title: 'Consultants & Firms',
-      description: 'Clients, billable engagements, signed official files, and Mobile Money collections in the web interface.',
-      scope: 'Clients · Documents · Invoicing',
+      description: 'Leads, quotes, invoices, and customer-declared payment submissions in a web workspace.',
+      scope: 'CRM · Quotes · Invoicing',
     },
   ];
 }
@@ -126,15 +126,15 @@ export function getLocalizedComparisonRows(lang: AppLang) {
     },
     {
       without: 'CNaPS, OSTIE, and IRSA tax brackets recalculated manually every month',
-      withMhub: 'Payslips and CNaPS/OSTIE/IRSA declarations computed in one click',
+      withMhub: 'Indicative payroll calculations based on recorded employee data',
     },
     {
-      without: 'Invoices re-entered twice between sales and accounting',
-      withMhub: 'PCG 2005 journal entries generated automatically upon approval',
+      without: 'Invoices and payment status tracked across separate files',
+      withMhub: 'Invoices, declared payments, and review status tracked in Sales',
     },
     {
       without: 'Leave and purchase approvals lost in paper trails or chats',
-      withMhub: 'Structured approval workflows with alerts and timestamped audit logs',
+      withMhub: 'Requests and reviews tracked with an audit history',
     },
     {
       without: 'Everyone sees everything, or nobody has up-to-date numbers',
@@ -194,7 +194,7 @@ export function getLocalizedFaqItems(lang: AppLang) {
   return [
     {
       q: 'What is MisainaHUB and why is it built for Madagascar?',
-      a: 'MisainaHUB is a modular ERP platform unifying payroll, HR, Ariary invoicing, PCG 2005 accounting, purchasing, inventory, CRM, Big Data BI, e-signature, and mutual aid. CNaPS (1%/13%), OSTIE (1%/5%), FMFP (1%), progressive IRSA brackets, and Mobile Money payments are built in natively.',
+      a: 'MisainaHUB is a modular workspace for employee records, payroll calculations based on entered data, Ariary invoicing, inventory, MEAL projects, funding, and document exchange. Customer-declared Mobile Money payments require organization review; statements can be matched through CSV import.',
     },
     {
       q: 'How does MisainaHUB’s modular architecture work?',
@@ -216,7 +216,7 @@ export function getLocalizedSelectableModules(lang: AppLang): SelectableErpModul
   const map: Record<ErpModuleKey, { label: string; description: string }> = {
     hr: {
       label: 'HR & Madagascar Payroll',
-      description: 'Employees, leave requests, CNaPS, OSTIE, FMFP, and IRSA payslips.',
+      description: 'Employee records, leave, attendance, and indicative payroll calculations from entered data.',
     },
     sales: {
       label: 'Sales, CRM, Rentals & Transport',
@@ -224,19 +224,19 @@ export function getLocalizedSelectableModules(lang: AppLang): SelectableErpModul
     },
     inventory: {
       label: 'Purchasing & Inventory',
-      description: 'Suppliers, purchase orders, and multi-warehouse stock alerts.',
+      description: 'Supplier purchase orders, partial receipts, tracked stock movements, and exact invoice matching before recording a committed expense.',
     },
     projects: {
-      label: 'Projects & Kanban',
-      description: 'MEAL framework (indicators, baseline, targets, accountability) and Kanban activity board.',
+      label: 'Projects MEAL & Kanban',
+      description: 'MEAL projects and activities, Kanban board, time entries, milestones, budget tracking, and known-flow estimates.',
     },
     finance: {
-      label: 'Finance & Legal',
-      description: 'PCG 2005 accounting, contracts, compliance, and audit trail.',
+      label: 'Finance, Grants & Legal',
+      description: 'Operational MGA funding and expense tracking with CSV export, donor/project budgets, contracts, NIF/STAT expiry dates, and audit history.',
     },
     bigdata: {
       label: 'Big Data & BI Forecasts',
-      description: 'Real-time CDC pipelines, 90-day forecasts, and anomaly detection.',
+      description: 'ERP indicators, a 90-day known-flows scenario, operational alerts, and Excel/CSV analysis.',
     },
     documents: {
       label: 'Documents, Signature & Stamp',
