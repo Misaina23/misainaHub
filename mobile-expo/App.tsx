@@ -11,6 +11,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import {
   CalendarDays,
+  CircleUserRound,
   FileText,
   LogOut,
   Moon,
@@ -30,8 +31,9 @@ import { MhubLogoMark } from './src/components/MhubLogoHeader';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { LeavesAndHrScreen } from './src/screens/LeavesAndHrScreen';
 import { DocumentsPeerScreen } from './src/screens/DocumentsPeerScreen';
+import { ClientPortalScreen } from './src/screens/ClientPortalScreen';
 
-type MobileTab = 'hr' | 'docs';
+type MobileTab = 'hr' | 'docs' | 'client';
 
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>('light');
@@ -56,7 +58,14 @@ export default function App() {
           setToken(savedToken);
           setMemberId(me.memberId);
           setErpState(me.state);
-          setActiveTab(me.state.enabledModules.includes('hr') ? 'hr' : 'docs');
+          const member = me.state.members.find((item) => item.id === me.memberId);
+          setActiveTab(
+            member?.roleId === 'role-client'
+              ? 'client'
+              : me.state.enabledModules.includes('hr')
+                ? 'hr'
+                : 'docs'
+          );
         } catch {
           await saveToken(null);
         }
@@ -77,7 +86,14 @@ export default function App() {
       setToken(res.token);
       setMemberId(res.memberId);
       setErpState(res.state);
-      setActiveTab(res.state.enabledModules.includes('hr') ? 'hr' : 'docs');
+      const member = res.state.members.find((item) => item.id === res.memberId);
+      setActiveTab(
+        member?.roleId === 'role-client'
+          ? 'client'
+          : res.state.enabledModules.includes('hr')
+            ? 'hr'
+            : 'docs'
+      );
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Identifiants invalides.');
     }
@@ -238,6 +254,32 @@ export default function App() {
                   </Text>
                 </View>
               )}
+
+              {activeTab === 'client' && (
+                activeRole?.id === 'role-client' &&
+                erpState.enabledModules.includes('sales') ? (
+                  <ClientPortalScreen
+                    palette={palette}
+                    erpState={erpState}
+                    memberId={memberId}
+                    onCreateRequest={(payload) =>
+                      runMutation('/api/v1/client/requests', 'POST', payload)
+                    }
+                    onSubmitPayment={(payload) =>
+                      runMutation('/api/v1/client/payment-submissions', 'POST', payload)
+                    }
+                  />
+                ) : (
+                  <View style={styles.disabledModule}>
+                    <Text style={{ color: palette.fg, fontWeight: '700' }}>
+                      Espace client non activé
+                    </Text>
+                    <Text style={{ color: palette.mutedFg, textAlign: 'center' }}>
+                      Demandez à l’organisation d’activer le module Ventes.
+                    </Text>
+                  </View>
+                )
+              )}
             </View>
 
             {/* Fixed Bottom Thumb-Zone Navigation */}
@@ -247,11 +289,12 @@ export default function App() {
                 { backgroundColor: palette.card, borderTopColor: palette.border },
               ]}
             >
-              {(
-                [
-                  { key: 'hr', label: 'RH & Congés', icon: CalendarDays },
-                  { key: 'docs', label: 'Documents', icon: FileText },
-                ] as const
+              {(activeRole?.id === 'role-client'
+                ? [{ key: 'client' as const, label: 'Mon espace', icon: CircleUserRound }]
+                : [
+                    { key: 'hr' as const, label: 'RH & Congés', icon: CalendarDays },
+                    { key: 'docs' as const, label: 'Documents', icon: FileText },
+                  ]
               ).map((tab) => {
                 const Icon = tab.icon;
                 const active = activeTab === tab.key;

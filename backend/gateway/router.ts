@@ -10,6 +10,8 @@ import {
   computeDailyQrSignature,
   createFullPermissions,
   createOrganizationWorkspace,
+  type ClientPaymentSubmissionRecord,
+  type ClientServiceRequestRecord,
   DEFAULT_ATTENDANCE_RULE,
   type EmployeeRecord,
   ensureHrCollections,
@@ -27,6 +29,8 @@ import {
   isEmailAlreadyRegistered,
   type LegalContractKind,
   type LegalContractRecord,
+  type RentalLeaseRecord,
+  type RentalListingRecord,
   type MealActivityReportRecord,
   madagascarNowStamp,
   madagascarTodayISO,
@@ -81,11 +85,20 @@ function resolveAuthenticatedContext(
     res.status(403).json({ error: 'Le rôle associé à ce compte est invalide. Contactez un administrateur.' });
     return null;
   }
-  if (session.clientType === 'mobile' && !isMobileRouteAllowed(req)) {
-    res.status(403).json({ error: 'Cette session mobile est limitée aux modules RH et Documents.' });
+  if (session.clientType === 'mobile' && !isMobileRouteAllowed(req, member.roleId)) {
+    res.status(403).json({
+      error:
+        member.roleId === 'role-client'
+          ? 'Cette session client est limitée à son espace client.'
+          : 'Cette session mobile est limitée aux modules RH et Documents.',
+    });
     return null;
   }
-  if (session.clientType === 'mobile' && !resolveMemberEmployee(organization, member)) {
+  if (
+    session.clientType === 'mobile' &&
+    member.roleId !== 'role-client' &&
+    !resolveMemberEmployee(organization, member)
+  ) {
     res.status(403).json({
       error: 'Aucun dossier employé lié à ce compte. Contactez votre administrateur RH.',
     });
@@ -94,9 +107,16 @@ function resolveAuthenticatedContext(
   return { org: organization, realMember: member, effectiveMember: member, session };
 }
 
-function isMobileRouteAllowed(req: express.Request): boolean {
+function isMobileRouteAllowed(req: express.Request, roleId: string): boolean {
   if (req.method === 'POST' && req.path === '/auth/logout') return true;
   if (req.method === 'GET' && req.path === '/mobile/me') return true;
+  if (roleId === 'role-client') {
+    if (req.method === 'GET' && req.path === '/client/portal') return true;
+    return (
+      req.method === 'POST' &&
+      ['/client/requests', '/client/payment-submissions'].includes(req.path)
+    );
+  }
   if (req.method === 'POST' && ['/hr/leaves', '/documents/peer-share', '/documents/admin-request'].includes(req.path)) {
     return true;
   }
@@ -112,6 +132,12 @@ function normalizeName(value: string): string {
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function isValidIsoDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 // Employee access is granted only through a unique, consistent ID link.
@@ -288,6 +314,10 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
     meetings: org.meetings || [],
     notifications: org.notifications || [],
     stockMovements: org.stockMovements || [],
+    rentalListings: org.rentalListings || [],
+    rentalLeases: org.rentalLeases || [],
+    clientServiceRequests: org.clientServiceRequests || [],
+    clientPaymentSubmissions: org.clientPaymentSubmissions || [],
     mealProjects: org.mealProjects || [],
     mealActivities: org.mealActivities || [],
     mealActivityReports: org.mealActivityReports || [],
@@ -314,6 +344,68 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
       document.recipientMemberId === viewer.id
     );
   });
+  if (viewer.roleId === 'role-client') {
+    const activeLeases = state.rentalLeases.filter(
+      (lease) => lease.tenantMemberId === viewer.id && lease.status === 'active'
+    );
+    const leasedListingIds = new Set(activeLeases.map((lease) => lease.listingId));
+    const salesEnabled = org.enabledModules.includes('sales');
+    return {
+      ...state,
+      members: state.members.filter((member) => member.id === viewer.id),
+      roles: role ? [role] : [],
+      employees: [],
+      leaves: [],
+      attendanceEvents: [],
+      attendanceRecords: [],
+      hrContracts: [],
+      serviceAssets: [],
+      meetings: [],
+      documents: selfDocuments,
+      invoices: salesEnabled
+        ? state.invoices.filter((invoice) => invoice.clientMemberId === viewer.id)
+        : [],
+      rentalListings: salesEnabled
+        ? state.rentalListings.filter(
+            (listing) =>
+              (listing.availability === 'available' &&
+                !state.rentalLeases.some(
+                  (lease) => lease.listingId === listing.id && lease.status === 'active'
+                )) ||
+              leasedListingIds.has(listing.id)
+          )
+        : [],
+      rentalLeases: activeLeases,
+      clientServiceRequests: state.clientServiceRequests.filter(
+        (request) => request.memberId === viewer.id
+      ),
+      clientPaymentSubmissions: state.clientPaymentSubmissions.filter(
+        (submission) => submission.memberId === viewer.id
+      ),
+      notifications: state.notifications.filter((notification) =>
+        canViewNotification(notification, viewer)
+      ),
+      payrollByEmployee: [],
+      quotes: [],
+      leads: [],
+      inventory: [],
+      stockMovements: [],
+      tasks: [],
+      mealProjects: [],
+      mealActivities: [],
+      mealActivityReports: [],
+      mealIndicators: [],
+      mealLogs: [],
+      fundingSources: [],
+      financeExpenses: [],
+      contracts: [],
+      auditLogs: [],
+      trainings: [],
+      distributions: [],
+      bigDataDatasets: [],
+      bigData: {},
+    };
+  }
   const personalHrOnly = viewer.roleId === 'role-employee';
   const canReadHr = canRead('rh_paie') && org.enabledModules.includes('hr');
   const canReadAllHr = canReadHr && !personalHrOnly;
@@ -323,6 +415,11 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
     canRead('documents_sign') && org.enabledModules.includes('documents');
   const canReadSales =
     canRead('ventes_factures') && org.enabledModules.includes('sales');
+  const clientActiveLeaseListingIds = new Set(
+    state.rentalLeases
+      .filter((lease) => lease.tenantMemberId === viewer.id && lease.status === 'active')
+      .map((lease) => lease.listingId)
+  );
   const canReadCrm = canRead('crm') && org.enabledModules.includes('sales');
   const canReadInventory =
     canRead('achats_stocks') && org.enabledModules.includes('inventory');
@@ -338,9 +435,11 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
 
   return {
     ...state,
-    members: canReadMembers
-      ? state.members
-      : state.members
+    members: viewer.roleId === 'role-client'
+      ? state.members.filter((member) => member.id === viewer.id)
+      : canReadMembers
+        ? state.members
+        : state.members
           .filter((member) => member.id === viewer.id || member.status === 'active')
           .map((member) => ({ ...member, email: '' })),
     roles: canReadMembers ? state.roles : role ? [role] : [],
@@ -382,12 +481,37 @@ function serializeOrgState(org: OrganizationWorkspace, viewer?: OrgMemberRecord)
       : [],
     invoices:
       canReadSales && viewer.roleId === 'role-client'
-        ? state.invoices.filter((invoice) =>
-            invoice.clientName.toLowerCase().includes(viewer.fullName.toLowerCase())
-          )
+        ? state.invoices.filter((invoice) => invoice.clientMemberId === viewer.id)
         : canReadSales
           ? state.invoices
           : [],
+    rentalListings: canReadSales
+      ? viewer.roleId === 'role-client'
+        ? state.rentalListings.filter(
+            (listing) =>
+              (listing.availability === 'available' &&
+                !state.rentalLeases.some(
+                  (lease) => lease.listingId === listing.id && lease.status === 'active'
+                )) ||
+              clientActiveLeaseListingIds.has(listing.id)
+          )
+        : state.rentalListings
+      : [],
+    rentalLeases: canReadSales
+      ? viewer.roleId === 'role-client'
+        ? state.rentalLeases.filter((lease) => lease.tenantMemberId === viewer.id)
+        : state.rentalLeases
+      : [],
+    clientServiceRequests: canReadSales
+      ? viewer.roleId === 'role-client'
+        ? state.clientServiceRequests.filter((request) => request.memberId === viewer.id)
+        : state.clientServiceRequests
+      : [],
+    clientPaymentSubmissions: canReadSales
+      ? viewer.roleId === 'role-client'
+        ? state.clientPaymentSubmissions.filter((submission) => submission.memberId === viewer.id)
+        : state.clientPaymentSubmissions
+      : [],
     quotes: canReadSales ? state.quotes : [],
     leads: canReadCrm ? state.leads : [],
     inventory: canReadInventory ? state.inventory : [],
@@ -426,6 +550,37 @@ function serializeMobileState(org: OrganizationWorkspace, member: OrgMemberRecor
   const state = serializeOrgState(org);
   const employee = resolveMemberEmployee(org, member);
   const role = org.roles.find((item) => item.id === member.roleId);
+  if (member.roleId === 'role-client') {
+    return {
+      ...state,
+      members: state.members.filter((candidate) => candidate.id === member.id),
+      roles: role ? [role] : [],
+      employees: [],
+      leaves: [],
+      attendanceEvents: [],
+      attendanceRecords: [],
+      hrContracts: [],
+      serviceAssets: [],
+      meetings: [],
+      payrollByEmployee: [],
+      quotes: [],
+      leads: [],
+      inventory: [],
+      stockMovements: [],
+      tasks: [],
+      mealProjects: [],
+      mealActivities: [],
+      mealActivityReports: [],
+      mealIndicators: [],
+      mealLogs: [],
+      fundingSources: [],
+      financeExpenses: [],
+      contracts: [],
+      auditLogs: [],
+      bigDataDatasets: [],
+      bigData: {},
+    };
+  }
   const canReviewLeaves = Boolean(role?.permissions.conges.approve);
   const canReadAllHr =
     Boolean(role?.permissions.rh_paie.read) && member.roleId !== 'role-employee';
@@ -548,7 +703,7 @@ apiGatewayRouter.use((req, res, next) => {
     const { organization, member, session } = resolved;
     const viewer = member;
     const safeState =
-      session.clientType === 'mobile'
+      session.clientType === 'mobile' || member.roleId === 'role-client'
         ? serializeMobileState(organization, viewer)
         : serializeOrgState(organization, viewer);
     if (isSerializedOrgState(body)) return sendJson(safeState);
@@ -608,10 +763,13 @@ apiGatewayRouter.post('/mobile/auth/login', (req, res) => {
   if (!auth) {
     return res.status(401).json({ error: 'Identifiants incorrects ou compte suspendu.' });
   }
-  if (!resolveMemberEmployee(auth.organization, auth.member)) {
+  if (
+    auth.member.roleId !== 'role-client' &&
+    !resolveMemberEmployee(auth.organization, auth.member)
+  ) {
     revokeSessionToken(auth.token);
     return res.status(403).json({
-      error: 'L’application mobile est réservée aux comptes liés à un dossier employé.',
+      error: 'L’application est réservée aux comptes liés à un dossier employé ou à un compte client.',
     });
   }
   res.json({
@@ -683,7 +841,10 @@ apiGatewayRouter.get('/mobile/me', (req, res) => {
   if (ctx.session.clientType !== 'mobile') {
     return res.status(403).json({ error: 'Une session mobile est requise.' });
   }
-  if (!resolveMemberEmployee(ctx.org, ctx.realMember)) {
+  if (
+    ctx.realMember.roleId !== 'role-client' &&
+    !resolveMemberEmployee(ctx.org, ctx.realMember)
+  ) {
     return res.status(403).json({
       error: 'Aucun dossier employé lié à ce compte. Contactez votre administrateur RH.',
     });
@@ -2170,6 +2331,584 @@ function linkSalesDocToDocuments(
   return { docId, docRef: ref };
 }
 
+apiGatewayRouter.post('/sales/rentals', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'create', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+
+  const {
+    type,
+    title,
+    description,
+    priceMga,
+    billingPeriod,
+    propertyNumber,
+    vehicleType,
+    includesDriver,
+    capacity,
+  } = req.body ?? {};
+  const price = Number(priceMga);
+  if (
+    (type !== 'logement' && type !== 'transport') ||
+    !String(title || '').trim() ||
+    !Number.isFinite(price) ||
+    price <= 0 ||
+    !['jour', 'mois', 'trajet'].includes(billingPeriod)
+  ) {
+    return res.status(400).json({ error: 'Type, intitulé, tarif et période de facturation valides requis.' });
+  }
+  if (type === 'logement' && billingPeriod === 'trajet') {
+    return res.status(400).json({ error: 'Un logement doit être facturé au jour ou au mois.' });
+  }
+  if (
+    type === 'transport' &&
+    vehicleType !== undefined &&
+    !['Moto', 'Voiture', 'Autre'].includes(vehicleType)
+  ) {
+    return res.status(400).json({ error: 'Type de véhicule invalide.' });
+  }
+  if (capacity !== undefined && (!Number.isInteger(Number(capacity)) || Number(capacity) < 1)) {
+    return res.status(400).json({ error: 'Capacité invalide.' });
+  }
+
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const listings = org.rentalListings || (org.rentalListings = []);
+    const seq = nextSequenceFromRefs(listings.map((listing) => listing.reference));
+    const listing: RentalListingRecord = {
+      id: `rental-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      reference: `${type === 'logement' ? 'LOG' : 'TRP'}-${String(seq).padStart(4, '0')}`,
+      type,
+      title: String(title).trim().slice(0, 120),
+      description: String(description || '').trim().slice(0, 2000),
+      priceMga: Math.round(price),
+      billingPeriod,
+      availability: 'available',
+      propertyNumber: type === 'logement' ? String(propertyNumber || '').trim().slice(0, 80) : undefined,
+      vehicleType: type === 'transport' ? vehicleType : undefined,
+      includesDriver: type === 'transport' ? Boolean(includesDriver) : undefined,
+      capacity: type === 'transport' && capacity !== undefined ? Number(capacity) : undefined,
+      createdAt: madagascarTodayISO(),
+    };
+    listings.unshift(listing);
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'sales-crm-service',
+      action: type === 'logement' ? 'Logement ajouté au catalogue' : 'Véhicule ajouté au catalogue',
+      resourceRef: `${listing.reference} · ${listing.title}`,
+    });
+  });
+  res.status(201).json(serializeStateForContext(ctx, nextOrg));
+});
+
+apiGatewayRouter.patch('/sales/rentals/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'update', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  const { title, description, priceMga, billingPeriod, availability, propertyNumber, vehicleType, includesDriver, capacity } = req.body ?? {};
+  if (availability !== undefined && availability !== 'available' && availability !== 'unavailable') {
+    return res.status(400).json({ error: 'Disponibilité invalide.' });
+  }
+  if (billingPeriod !== undefined && !['jour', 'mois', 'trajet'].includes(billingPeriod)) {
+    return res.status(400).json({ error: 'Période de facturation invalide.' });
+  }
+  if (priceMga !== undefined && (!Number.isFinite(Number(priceMga)) || Number(priceMga) <= 0)) {
+    return res.status(400).json({ error: 'Tarif invalide.' });
+  }
+  const existingListing = (ctx.org.rentalListings || []).find((item) => item.id === id);
+  if (!existingListing) return res.status(404).json({ error: 'Offre introuvable.' });
+  if (title !== undefined && !String(title).trim()) {
+    return res.status(400).json({ error: 'Le nom de l’offre ne peut pas être vide.' });
+  }
+  if (existingListing.type === 'logement' && billingPeriod === 'trajet') {
+    return res.status(400).json({ error: 'Un logement doit être facturé au jour ou au mois.' });
+  }
+  if (
+    vehicleType !== undefined &&
+    (existingListing.type !== 'transport' || !['Moto', 'Voiture', 'Autre'].includes(vehicleType))
+  ) {
+    return res.status(400).json({ error: 'Type de véhicule invalide.' });
+  }
+  if (
+    capacity !== undefined &&
+    (existingListing.type !== 'transport' || !Number.isInteger(Number(capacity)) || Number(capacity) < 1)
+  ) {
+    return res.status(400).json({ error: 'Capacité invalide.' });
+  }
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const listing = (org.rentalListings || []).find((item) => item.id === id);
+    if (!listing) return;
+    if (title !== undefined) listing.title = String(title).trim().slice(0, 120);
+    if (description !== undefined) listing.description = String(description).trim().slice(0, 2000);
+    if (priceMga !== undefined) listing.priceMga = Math.round(Number(priceMga));
+    if (billingPeriod !== undefined) listing.billingPeriod = billingPeriod;
+    if (availability !== undefined) listing.availability = availability;
+    if (propertyNumber !== undefined && listing.type === 'logement') {
+      listing.propertyNumber = String(propertyNumber).trim().slice(0, 80);
+    }
+    if (vehicleType !== undefined && listing.type === 'transport') {
+      listing.vehicleType = vehicleType;
+    }
+    if (includesDriver !== undefined && listing.type === 'transport') {
+      listing.includesDriver = Boolean(includesDriver);
+    }
+    if (capacity !== undefined && listing.type === 'transport') {
+      listing.capacity = Number(capacity);
+    }
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'sales-crm-service',
+      action: 'Offre logement / transport mise à jour',
+      resourceRef: `${listing.reference} · ${listing.title}`,
+    });
+  });
+  res.json(serializeStateForContext(ctx, nextOrg));
+});
+
+apiGatewayRouter.delete('/sales/rentals/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'delete', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  if (!(ctx.org.rentalListings || []).some((listing) => listing.id === id)) {
+    return res.status(404).json({ error: 'Offre introuvable.' });
+  }
+  if (
+    (ctx.org.rentalLeases || []).some((lease) => lease.listingId === id) ||
+    (ctx.org.clientServiceRequests || []).some((request) => request.listingId === id)
+  ) {
+    return res.status(409).json({
+      error: 'Cette offre possède un historique. Rendez-la indisponible au lieu de la supprimer.',
+    });
+  }
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    org.rentalListings = (org.rentalListings || []).filter((listing) => listing.id !== id);
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'sales-crm-service',
+      action: 'Offre logement / transport supprimée',
+      resourceRef: id,
+    });
+  });
+  res.json(serializeStateForContext(ctx, nextOrg));
+});
+
+apiGatewayRouter.post('/sales/rental-leases', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'create', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { listingId, tenantMemberId, startsAt, endsAt, priceMga, notes } = req.body ?? {};
+  const listing = (ctx.org.rentalListings || []).find((item) => item.id === listingId);
+  const tenant = ctx.org.members.find(
+    (member) =>
+      member.id === tenantMemberId &&
+      member.roleId === 'role-client' &&
+      member.status === 'active'
+  );
+  const price = Number(priceMga);
+  if (!listing || !tenant) {
+    return res.status(400).json({ error: 'Offre et compte client actif requis.' });
+  }
+  if (listing.availability !== 'available') {
+    return res.status(409).json({ error: 'Cette offre est indiquée comme indisponible.' });
+  }
+  if ((ctx.org.rentalLeases || []).some((lease) => lease.listingId === listing.id && lease.status === 'active')) {
+    return res.status(409).json({ error: 'Cette offre possède déjà une location active.' });
+  }
+  if (!isValidIsoDate(startsAt)) {
+    return res.status(400).json({ error: 'Date de début invalide.' });
+  }
+  if (endsAt && (!isValidIsoDate(endsAt) || endsAt < startsAt)) {
+    return res.status(400).json({ error: 'Date de fin invalide.' });
+  }
+  if (!Number.isFinite(price) || price <= 0) {
+    return res.status(400).json({ error: 'Tarif de location invalide.' });
+  }
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const leases = org.rentalLeases || (org.rentalLeases = []);
+    const lease: RentalLeaseRecord = {
+      id: `lease-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      listingId: listing.id,
+      tenantMemberId: tenant.id,
+      tenantName: tenant.fullName,
+      startsAt,
+      endsAt: endsAt || undefined,
+      billingPeriod: listing.billingPeriod,
+      priceMga: Math.round(price),
+      status: 'active',
+      notes: String(notes || '').trim().slice(0, 1000) || undefined,
+      createdAt: madagascarTodayISO(),
+    };
+    leases.unshift(lease);
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'sales-crm-service',
+      action: 'Location créée',
+      resourceRef: `${listing.reference} · ${tenant.fullName}`,
+    });
+  });
+  res.status(201).json(serializeStateForContext(ctx, nextOrg));
+});
+
+apiGatewayRouter.patch('/sales/rental-leases/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'update', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  const { status, startsAt, endsAt, priceMga, notes } = req.body ?? {};
+  if (status !== undefined && status !== 'active' && status !== 'ended') {
+    return res.status(400).json({ error: 'Statut de location invalide.' });
+  }
+  if (startsAt !== undefined && !isValidIsoDate(startsAt)) {
+    return res.status(400).json({ error: 'Date de début invalide.' });
+  }
+  if (endsAt && !isValidIsoDate(endsAt)) {
+    return res.status(400).json({ error: 'Date de fin invalide.' });
+  }
+  if (priceMga !== undefined && (!Number.isFinite(Number(priceMga)) || Number(priceMga) <= 0)) {
+    return res.status(400).json({ error: 'Tarif de location invalide.' });
+  }
+  const existingLease = (ctx.org.rentalLeases || []).find((lease) => lease.id === id);
+  if (!existingLease) return res.status(404).json({ error: 'Location introuvable.' });
+  if (
+    status === 'active' &&
+    (ctx.org.rentalLeases || []).some(
+      (lease) =>
+        lease.id !== id &&
+        lease.listingId === existingLease.listingId &&
+        lease.status === 'active'
+    )
+  ) {
+    return res.status(409).json({ error: 'Une autre location active utilise déjà cette offre.' });
+  }
+  const effectiveStart = startsAt === undefined ? existingLease.startsAt : String(startsAt);
+  const effectiveEnd = endsAt === undefined ? existingLease.endsAt : String(endsAt);
+  if (effectiveEnd && effectiveEnd < effectiveStart) {
+    return res.status(400).json({ error: 'La date de fin doit être postérieure à la date de début.' });
+  }
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const lease = (org.rentalLeases || []).find((item) => item.id === id);
+    if (!lease) return;
+    if (status !== undefined) lease.status = status;
+    if (startsAt !== undefined) lease.startsAt = String(startsAt);
+    if (endsAt !== undefined) lease.endsAt = String(endsAt).trim() || undefined;
+    if (priceMga !== undefined) lease.priceMga = Math.round(Number(priceMga));
+    if (notes !== undefined) lease.notes = String(notes).trim().slice(0, 1000) || undefined;
+  });
+  res.json(serializeStateForContext(ctx, nextOrg));
+});
+
+apiGatewayRouter.patch('/sales/client-requests/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'update', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  const { status, adminResponse } = req.body ?? {};
+  if (status !== 'accepted' && status !== 'declined' && status !== 'cancelled') {
+    return res.status(400).json({ error: 'Décision client invalide.' });
+  }
+  const existingRequest = (ctx.org.clientServiceRequests || []).find((item) => item.id === id);
+  if (!existingRequest) return res.status(404).json({ error: 'Demande client introuvable.' });
+  const cancellingReservation =
+    existingRequest.status === 'accepted' &&
+    existingRequest.type === 'transport-booking' &&
+    status === 'cancelled';
+  if (
+    (existingRequest.status !== 'pending' && !cancellingReservation) ||
+    (status === 'cancelled' && !cancellingReservation)
+  ) {
+    return res.status(409).json({ error: 'Cette demande a déjà été traitée.' });
+  }
+  const requestedListing = existingRequest.listingId
+    ? (ctx.org.rentalListings || []).find((listing) => listing.id === existingRequest.listingId)
+    : undefined;
+  if (status === 'accepted' && existingRequest.type === 'transport-booking') {
+    const alreadyReserved = (ctx.org.rentalLeases || []).some(
+      (lease) =>
+        lease.listingId === existingRequest.listingId &&
+        lease.status === 'active' &&
+        lease.clientRequestId !== existingRequest.id
+    );
+    if (!requestedListing || requestedListing.availability !== 'available' || alreadyReserved) {
+      return res.status(409).json({ error: 'Ce véhicule a été rendu indisponible avant la confirmation.' });
+    }
+  }
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const request = (org.clientServiceRequests || []).find((item) => item.id === id);
+    if (!request) return;
+    request.status = status;
+    request.adminResponse = String(adminResponse || '').trim().slice(0, 500) || undefined;
+    if (request.type === 'transport-booking' && status === 'accepted' && requestedListing) {
+      const leases = org.rentalLeases || (org.rentalLeases = []);
+      leases.unshift({
+        id: `lease-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+        clientRequestId: request.id,
+        listingId: requestedListing.id,
+        tenantMemberId: request.memberId,
+        tenantName: request.memberName,
+        startsAt: request.desiredDate || madagascarTodayISO(),
+        endsAt: request.desiredEndDate,
+        billingPeriod: requestedListing.billingPeriod,
+        priceMga: requestedListing.priceMga,
+        status: 'active',
+        notes: request.message,
+        createdAt: madagascarTodayISO(),
+      });
+    } else if (request.type === 'transport-booking' && cancellingReservation) {
+      const reservationLease = (org.rentalLeases || []).find(
+        (lease) => lease.clientRequestId === request.id && lease.status === 'active'
+      );
+      if (reservationLease) reservationLease.status = 'ended';
+    }
+    appendNotification(org, {
+      title: cancellingReservation ? 'Réservation annulée' : 'Réponse à votre demande',
+      body: request.adminResponse || (
+        cancellingReservation
+          ? 'Votre réservation a été annulée par l’organisation.'
+          : status === 'accepted'
+            ? request.type === 'transport-booking'
+              ? 'Votre demande de transport est confirmée.'
+              : 'Votre demande a été acceptée.'
+            : 'Votre demande ne peut pas être acceptée.'
+      ),
+      category: 'client',
+      recipientMemberId: request.memberId,
+      recipientName: request.memberName,
+      actionTarget: 'client',
+      resourceRef: request.id,
+    });
+  });
+  res.json(serializeStateForContext(ctx, nextOrg));
+});
+
+apiGatewayRouter.patch('/sales/client-payment-submissions/:id', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'approve', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  const { status } = req.body ?? {};
+  if (status !== 'accepted' && status !== 'rejected') {
+    return res.status(400).json({ error: 'Décision de paiement invalide.' });
+  }
+  const submission = (ctx.org.clientPaymentSubmissions || []).find((item) => item.id === id);
+  if (!submission) return res.status(404).json({ error: 'Déclaration de paiement introuvable.' });
+  if (submission.status !== 'pending') {
+    return res.status(409).json({ error: 'Cette déclaration a déjà été traitée.' });
+  }
+  const invoice = ctx.org.invoices.find((item) => item.id === submission.invoiceId);
+  if (!invoice || invoice.clientMemberId !== submission.memberId) {
+    return res.status(409).json({ error: 'La facture associée au paiement n’est plus valide.' });
+  }
+  const paidSoFar = invoice.amountPaidMga ?? (invoice.status === 'paid' ? invoice.totalTtcMga : 0);
+  if (status === 'accepted' && paidSoFar + submission.amountMga > invoice.totalTtcMga) {
+    return res.status(409).json({ error: 'Ce paiement dépasse le solde de la facture.' });
+  }
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const currentSubmission = (org.clientPaymentSubmissions || []).find((item) => item.id === id);
+    const currentInvoice = org.invoices.find((item) => item.id === submission.invoiceId);
+    if (!currentSubmission || !currentInvoice || currentSubmission.status !== 'pending') return;
+    currentSubmission.status = status;
+    currentSubmission.reviewedAt = madagascarNowStamp();
+    if (status === 'accepted') {
+      currentInvoice.amountPaidMga = paidSoFar + submission.amountMga;
+      if (currentInvoice.amountPaidMga >= currentInvoice.totalTtcMga) {
+        currentInvoice.status = 'paid';
+        currentInvoice.paymentMethod = submission.paymentMethod;
+        currentInvoice.paymentReference = submission.paymentReference;
+      }
+    }
+    appendNotification(org, {
+      title: status === 'accepted' ? 'Paiement confirmé' : 'Paiement à vérifier',
+      body: status === 'accepted'
+        ? `Votre paiement de ${submission.amountMga.toLocaleString('fr-FR')} Ar a été confirmé.`
+        : 'Votre déclaration de paiement a été refusée. Contactez votre organisation.',
+      category: 'client',
+      recipientMemberId: submission.memberId,
+      recipientName: submission.memberName,
+      actionTarget: 'client',
+      resourceRef: submission.invoiceNumber,
+    });
+  });
+  res.json(serializeStateForContext(ctx, nextOrg));
+});
+
+apiGatewayRouter.get('/client/portal', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  if (ctx.realMember.roleId !== 'role-client') {
+    return res.status(403).json({ error: 'Cette fonction est réservée aux comptes clients.' });
+  }
+  if (!ctx.org.enabledModules.includes('sales')) {
+    return res.status(403).json({ error: 'Le module Ventes doit être activé par votre organisation.' });
+  }
+  res.json(serializeMobileState(ctx.org, ctx.realMember));
+});
+
+apiGatewayRouter.post('/client/requests', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  if (ctx.realMember.roleId !== 'role-client' || !ctx.org.enabledModules.includes('sales')) {
+    return res.status(403).json({ error: 'Cette fonction est réservée aux clients des organisations activées.' });
+  }
+  const { type, listingId, message, desiredDate } = req.body ?? {};
+  const desiredEndDate = req.body?.desiredEndDate;
+  if (!['availability', 'neighboring-room', 'transport-booking'].includes(type)) {
+    return res.status(400).json({ error: 'Type de demande invalide.' });
+  }
+  if (typeof message !== 'string' || !message.trim()) {
+    return res.status(400).json({ error: 'Votre demande doit contenir un message.' });
+  }
+  const listing = listingId
+    ? (ctx.org.rentalListings || []).find((item) => item.id === listingId)
+    : undefined;
+  if (type === 'neighboring-room') {
+    const ownActiveLease = (ctx.org.rentalLeases || []).some(
+      (lease) =>
+        lease.listingId === listingId &&
+        lease.tenantMemberId === ctx.realMember.id &&
+        lease.status === 'active'
+    );
+    if (!listing || listing.type !== 'logement' || !ownActiveLease) {
+      return res.status(400).json({ error: 'La demande de logement voisin doit être liée à votre location active.' });
+    }
+  } else if (type === 'transport-booking') {
+    const hasActiveLease = (ctx.org.rentalLeases || []).some(
+      (lease) => lease.listingId === listingId && lease.status === 'active'
+    );
+    if (!listing || listing.type !== 'transport' || listing.availability !== 'available' || hasActiveLease) {
+      return res.status(409).json({ error: 'Ce véhicule n’est pas actuellement disponible.' });
+    }
+    if (
+      !isValidIsoDate(desiredDate) ||
+      !isValidIsoDate(desiredEndDate) ||
+      desiredDate < madagascarTodayISO() ||
+      desiredEndDate < desiredDate
+    ) {
+      return res.status(400).json({ error: 'Dates de début et de fin requises pour demander le transport.' });
+    }
+  } else if (listingId && !listing) {
+    return res.status(404).json({ error: 'Offre introuvable.' });
+  }
+  if (desiredDate && !isValidIsoDate(desiredDate)) {
+    return res.status(400).json({ error: 'Date souhaitée invalide.' });
+  }
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const requests = org.clientServiceRequests || (org.clientServiceRequests = []);
+    const request: ClientServiceRequestRecord = {
+      id: `client-request-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      memberId: ctx.realMember.id,
+      memberName: ctx.realMember.fullName,
+      type,
+      listingId: listing?.id,
+      message: message.trim().slice(0, 1000),
+      desiredDate: desiredDate ? String(desiredDate) : undefined,
+      desiredEndDate: type === 'transport-booking' ? desiredEndDate : undefined,
+      status: 'pending',
+      createdAt: madagascarNowStamp(),
+    };
+    requests.unshift(request);
+    const recipientRoleIds = org.roles
+      .filter(
+        (role) =>
+          role.permissions.ventes_factures.update ||
+          role.permissions.ventes_factures.approve
+      )
+      .map((role) => role.id);
+    appendNotification(org, {
+      title: 'Nouvelle demande client',
+      body: `${ctx.realMember.fullName} a envoyé une demande.`,
+      category: 'client',
+      recipientRoleIds,
+      actionTarget: 'rentals',
+      resourceRef: request.id,
+    });
+  });
+  res.status(201).json(serializeStateForContext(ctx, nextOrg));
+});
+
+apiGatewayRouter.post('/client/payment-submissions', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  if (ctx.realMember.roleId !== 'role-client' || !ctx.org.enabledModules.includes('sales')) {
+    return res.status(403).json({ error: 'Cette fonction est réservée aux clients des organisations activées.' });
+  }
+  const { invoiceId, amountMga, paymentMethod, paymentReference, note } = req.body ?? {};
+  const invoice = ctx.org.invoices.find(
+    (item) => item.id === invoiceId && item.clientMemberId === ctx.realMember.id
+  );
+  if (!invoice || invoice.status === 'cancelled') {
+    return res.status(404).json({ error: 'Facture client introuvable ou non payable.' });
+  }
+  const validMethods: InvoiceRecord['paymentMethod'][] = [
+    'MVola',
+    'Orange Money',
+    'Airtel Money',
+    'Virement',
+    'Espèces',
+  ];
+  const amount = Number(amountMga);
+  const reference = typeof paymentReference === 'string' ? paymentReference.trim() : '';
+  if (!Number.isFinite(amount) || amount <= 0 || !Number.isSafeInteger(Math.round(amount))) {
+    return res.status(400).json({ error: 'Montant de paiement invalide.' });
+  }
+  if (!validMethods.includes(paymentMethod)) {
+    return res.status(400).json({ error: 'Moyen de paiement invalide.' });
+  }
+  if (!reference || reference.length > 80) {
+    return res.status(400).json({ error: 'Référence de transaction requise (80 caractères maximum).' });
+  }
+  const paid = invoice.amountPaidMga ?? (invoice.status === 'paid' ? invoice.totalTtcMga : 0);
+  const pending = (ctx.org.clientPaymentSubmissions || [])
+    .filter((submission) => submission.invoiceId === invoice.id && submission.status === 'pending')
+    .reduce((sum, submission) => sum + submission.amountMga, 0);
+  if (paid + pending + amount > invoice.totalTtcMga) {
+    return res.status(400).json({ error: 'Le paiement dépasse le solde restant de cette facture.' });
+  }
+  if (invoice.status === 'paid' || paid >= invoice.totalTtcMga) {
+    return res.status(409).json({ error: 'Cette facture est déjà réglée.' });
+  }
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const submissions = org.clientPaymentSubmissions || (org.clientPaymentSubmissions = []);
+    const submission: ClientPaymentSubmissionRecord = {
+      id: `client-payment-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      invoiceId: invoice.id,
+      invoiceNumber: invoice.invoiceNumber,
+      memberId: ctx.realMember.id,
+      memberName: ctx.realMember.fullName,
+      amountMga: Math.round(amount),
+      paymentMethod,
+      paymentReference: reference.slice(0, 80),
+      status: 'pending',
+      note: String(note || '').trim().slice(0, 500) || undefined,
+      createdAt: madagascarNowStamp(),
+    };
+    submissions.unshift(submission);
+    const recipientRoleIds = org.roles
+      .filter((role) => role.permissions.ventes_factures.approve)
+      .map((role) => role.id);
+    appendNotification(org, {
+      title: 'Paiement déclaré par un client',
+      body: `${ctx.realMember.fullName} a déclaré un paiement pour ${invoice.invoiceNumber}.`,
+      category: 'client',
+      recipientRoleIds,
+      actionTarget: 'rentals',
+      resourceRef: submission.id,
+    });
+  });
+  res.status(201).json(serializeStateForContext(ctx, nextOrg));
+});
+
 apiGatewayRouter.post('/sales/invoices', (req, res) => {
   const ctx = resolveAuthenticatedContext(req, res);
   if (!ctx) return;
@@ -2178,6 +2917,7 @@ apiGatewayRouter.post('/sales/invoices', (req, res) => {
 
   const {
     clientName,
+    clientMemberId,
     clientNif,
     subtotalHtMga,
     discountPercent,
@@ -2189,6 +2929,20 @@ apiGatewayRouter.post('/sales/invoices', (req, res) => {
   } = req.body ?? {};
   if (!clientName) {
     return res.status(400).json({ error: 'Nom du client requis.' });
+  }
+  if (clientMemberId !== undefined && typeof clientMemberId !== 'string') {
+    return res.status(400).json({ error: 'Compte client invalide.' });
+  }
+  const linkedClient = clientMemberId
+    ? ctx.org.members.find(
+        (member) =>
+          member.id === clientMemberId &&
+          member.roleId === 'role-client' &&
+          member.status === 'active'
+      )
+    : undefined;
+  if (clientMemberId && !linkedClient) {
+    return res.status(404).json({ error: 'Compte client actif introuvable dans cet espace.' });
   }
 
   const rawItems = Array.isArray(items) ? items : [];
@@ -2231,12 +2985,14 @@ apiGatewayRouter.post('/sales/invoices', (req, res) => {
     const newInvoice: InvoiceRecord = {
       id: `inv-${Date.now()}`,
       invoiceNumber,
-      clientName: String(clientName).trim(),
+      clientName: linkedClient?.fullName || String(clientName).trim(),
+      clientMemberId: linkedClient?.id,
       clientNif: String(clientNif || '3000000000').trim(),
       discountPercent: discount > 0 ? discount : undefined,
       subtotalHtMga: netHt,
       tvaMga: tva,
       totalTtcMga: ttc,
+      amountPaidMga: 0,
       paymentMethod: paymentMethod || 'MVola',
       paymentReference: 'EN ATTENTE',
       status: 'pending',
@@ -2315,6 +3071,7 @@ apiGatewayRouter.patch('/sales/invoices/:id/pay', (req, res) => {
     const customRef = typeof paymentReference === 'string' ? paymentReference.trim().slice(0, 64) : '';
     inv.paymentMethod = method;
     inv.status = 'paid';
+    inv.amountPaidMga = inv.totalTtcMga;
     if (projectName !== undefined) {
       inv.projectName = String(projectName).trim() || undefined;
     }
@@ -2332,6 +3089,45 @@ apiGatewayRouter.patch('/sales/invoices/:id/pay', (req, res) => {
   if (!found) return res.status(404).json({ error: 'Facture introuvable.' });
   if (errorMsg) return res.status(400).json({ error: errorMsg });
   res.json(serializeOrgState(nextOrg));
+});
+
+apiGatewayRouter.patch('/sales/invoices/:id/client', (req, res) => {
+  const ctx = resolveAuthenticatedContext(req, res);
+  if (!ctx) return;
+  const access = checkAccess(ctx, 'ventes_factures', 'update', 'sales');
+  if (!access.allowed) return res.status(access.statusCode).json({ error: access.error });
+  const { id } = req.params;
+  const { clientMemberId } = req.body ?? {};
+  if (typeof clientMemberId !== 'string' || !clientMemberId) {
+    return res.status(400).json({ error: 'Compte client requis.' });
+  }
+  const invoice = ctx.org.invoices.find((item) => item.id === id);
+  if (!invoice) return res.status(404).json({ error: 'Facture introuvable.' });
+  const client = ctx.org.members.find(
+    (member) =>
+      member.id === clientMemberId &&
+      member.roleId === 'role-client' &&
+      member.status === 'active'
+  );
+  if (!client) return res.status(404).json({ error: 'Compte client actif introuvable.' });
+  if (normalizeName(client.fullName) !== normalizeName(invoice.clientName)) {
+    return res.status(400).json({
+      error: 'Le nom du compte client ne correspond pas au nom porté sur la facture.',
+    });
+  }
+  const nextOrg = updateOrganization(ctx.org.id, (org) => {
+    const target = org.invoices.find((item) => item.id === id);
+    if (!target) return;
+    target.clientMemberId = client.id;
+    appendAuditLog(org, {
+      actorName: access.actorName,
+      actorRole: access.actorRole,
+      serviceName: 'sales-crm-service',
+      action: 'Facture liée à un compte client mobile',
+      resourceRef: `${target.invoiceNumber} · ${client.fullName}`,
+    });
+  });
+  res.json(serializeStateForContext(ctx, nextOrg));
 });
 
 apiGatewayRouter.patch('/sales/invoices/:id/cancel', (req, res) => {

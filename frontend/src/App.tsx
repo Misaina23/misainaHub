@@ -106,6 +106,7 @@ export default function App() {
         'dashboard',
         'hr',
         'sales',
+        'rentals',
         'inventory',
         'projects',
         'finance',

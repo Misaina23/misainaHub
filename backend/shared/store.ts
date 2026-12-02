@@ -228,11 +228,13 @@ export interface InvoiceRecord {
   id: string;
   invoiceNumber: string;
   clientName: string;
+  clientMemberId?: string;
   clientNif: string;
   discountPercent?: number;
   subtotalHtMga: number;
   tvaMga: number;
   totalTtcMga: number;
+  amountPaidMga?: number;
   paymentMethod: 'MVola' | 'Orange Money' | 'Airtel Money' | 'Virement' | 'Espèces';
   paymentReference: string;
   status: 'paid' | 'pending' | 'overdue' | 'cancelled';
@@ -245,6 +247,66 @@ export interface InvoiceRecord {
   linkedDocumentRef?: string;
   projectName?: string;
   notes?: string;
+}
+
+export interface RentalListingRecord {
+  id: string;
+  reference: string;
+  type: 'logement' | 'transport';
+  title: string;
+  description: string;
+  priceMga: number;
+  billingPeriod: 'jour' | 'mois' | 'trajet';
+  availability: 'available' | 'unavailable';
+  propertyNumber?: string;
+  vehicleType?: 'Moto' | 'Voiture' | 'Autre';
+  includesDriver?: boolean;
+  capacity?: number;
+  createdAt: string;
+}
+
+export interface RentalLeaseRecord {
+  id: string;
+  clientRequestId?: string;
+  listingId: string;
+  tenantMemberId: string;
+  tenantName: string;
+  startsAt: string;
+  endsAt?: string;
+  billingPeriod: 'jour' | 'mois' | 'trajet';
+  priceMga: number;
+  status: 'active' | 'ended';
+  notes?: string;
+  createdAt: string;
+}
+
+export interface ClientServiceRequestRecord {
+  id: string;
+  memberId: string;
+  memberName: string;
+  type: 'availability' | 'neighboring-room' | 'transport-booking';
+  listingId?: string;
+  message: string;
+  desiredDate?: string;
+  desiredEndDate?: string;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled';
+  adminResponse?: string;
+  createdAt: string;
+}
+
+export interface ClientPaymentSubmissionRecord {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  memberId: string;
+  memberName: string;
+  amountMga: number;
+  paymentMethod: InvoiceRecord['paymentMethod'];
+  paymentReference: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  note?: string;
+  createdAt: string;
+  reviewedAt?: string;
 }
 
 export interface SalesQuoteRecord {
@@ -773,6 +835,10 @@ export interface OrganizationWorkspace {
   meetings?: MeetingRecord[];
   notifications?: MobileNotificationRecord[];
   invoices: InvoiceRecord[];
+  rentalListings?: RentalListingRecord[];
+  rentalLeases?: RentalLeaseRecord[];
+  clientServiceRequests?: ClientServiceRequestRecord[];
+  clientPaymentSubmissions?: ClientPaymentSubmissionRecord[];
   quotes?: SalesQuoteRecord[];
   leads: CrmLeadRecord[];
   inventory: InventoryItemRecord[];
@@ -1400,6 +1466,10 @@ export function createOrganizationWorkspace(input: {
       },
     ],
     invoices: [],
+    rentalListings: [],
+    rentalLeases: [],
+    clientServiceRequests: [],
+    clientPaymentSubmissions: [],
     quotes: [],
     leads: [],
     inventory: [],

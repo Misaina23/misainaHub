@@ -56,6 +56,9 @@ const PAYMENT_METHODS: PaymentMethod[] = [
   'Espèces',
 ];
 
+const normalizeClientName = (value: string) =>
+  value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
 const LEAD_STAGES: CrmLead['stage'][] = [
   'Prospection',
   'Qualification',
@@ -84,6 +87,7 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
   const [invFilter, setInvFilter] = useState<'ALL' | 'paid' | 'pending' | 'cancelled'>('ALL');
   const [showInvForm, setShowInvForm] = useState(false);
   const [invClient, setInvClient] = useState('');
+  const [invClientMemberId, setInvClientMemberId] = useState('');
   const [invNif, setInvNif] = useState('3000123456');
   const [invMethod, setInvMethod] = useState<PaymentMethod>('MVola');
   const [invAmountHt, setInvAmountHt] = useState('500000');
@@ -128,6 +132,9 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
 
   const quotes = erpState.quotes || [];
   const leads = erpState.leads || [];
+  const clientAccounts = erpState.members.filter(
+    (member) => member.roleId === 'role-client' && member.status === 'active'
+  );
   const hasStockCatalog = hasInventoryModule && erpState.inventory.length > 0;
 
   const knownProjects = useMemo(() => {
@@ -247,6 +254,7 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
       if (validLines.length === 0) return;
       await onRunAction('add-inv', '/api/v1/sales/invoices', 'POST', {
         clientName: invClient.trim(),
+        clientMemberId: invClientMemberId || undefined,
         clientNif: invNif.trim(),
         discountPercent: Number(invDiscount || 0),
         paymentMethod: invMethod,
@@ -258,6 +266,7 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
     } else {
       await onRunAction('add-inv', '/api/v1/sales/invoices', 'POST', {
         clientName: invClient.trim(),
+        clientMemberId: invClientMemberId || undefined,
         clientNif: invNif.trim(),
         subtotalHtMga: Number(invAmountHt),
         discountPercent: Number(invDiscount || 0),
@@ -268,6 +277,7 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
       });
     }
     setInvClient('');
+    setInvClientMemberId('');
     setInvDiscount('0');
     setInvProject('');
     setInvNotes('');
@@ -545,11 +555,40 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
                     required
                     list="misainahub-crm-clients"
                     value={invClient}
-                    onChange={(e) => setInvClient(e.target.value)}
+                    onChange={(e) => {
+                      setInvClient(e.target.value);
+                      const linkedAccount = clientAccounts.find(
+                        (member) => member.id === invClientMemberId
+                      );
+                      if (linkedAccount && linkedAccount.fullName !== e.target.value) {
+                        setInvClientMemberId('');
+                      }
+                    }}
                     placeholder="ex: Telma Entreprise"
                     className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
                   />
                 </div>
+                {clientAccounts.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Compte client pour le suivi mobile</label>
+                    <select
+                      value={invClientMemberId}
+                      onChange={(event) => {
+                        const client = clientAccounts.find((member) => member.id === event.target.value);
+                        setInvClientMemberId(client?.id || '');
+                        if (client) setInvClient(client.fullName);
+                      }}
+                      className="w-full rounded-lg border border-[#e9e2d4] dark:border-white/15 bg-[#fffcf1] dark:bg-[#140e0a] px-3 py-2 text-sm"
+                    >
+                      <option value="">Aucun compte mobile lié</option>
+                      {clientAccounts.map((client) => (
+                        <option key={client.id} value={client.id}>
+                          {client.fullName} · {client.email}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-medium mb-1">NIF Client</label>
                   <input
@@ -851,6 +890,49 @@ export const SalesCrmModule: React.FC<SalesCrmModuleProps> = ({
                             NIF {inv.clientNif}
                             {inv.discountPercent ? ` · Remise ${inv.discountPercent}%` : ''}
                           </div>
+                          {!inv.clientMemberId && canInvoiceUpdate && (
+                            <select
+                              aria-label={`Lier ${inv.invoiceNumber} à un compte client mobile`}
+                              value=""
+                              onChange={(event) => {
+                                const clientMemberId = event.target.value;
+                                if (!clientMemberId) return;
+                                void onRunAction(
+                                  `link-inv-client-${inv.id}`,
+                                  `/api/v1/sales/invoices/${inv.id}/client`,
+                                  'PATCH',
+                                  { clientMemberId }
+                                );
+                              }}
+                              className="mt-1 max-w-[220px] rounded border border-[#e9e2d4] dark:border-white/15 bg-white dark:bg-[#140e0a] px-2 py-1 text-[10px]"
+                            >
+                              <option value="">
+                                {clientAccounts.some(
+                                  (member) =>
+                                    normalizeClientName(member.fullName) ===
+                                    normalizeClientName(inv.clientName)
+                                )
+                                  ? 'Lier au compte client mobile…'
+                                  : 'Aucun compte client correspondant'}
+                              </option>
+                              {clientAccounts
+                                .filter(
+                                  (member) =>
+                                    normalizeClientName(member.fullName) ===
+                                    normalizeClientName(inv.clientName)
+                                )
+                                .map((member) => (
+                                  <option key={member.id} value={member.id}>
+                                    {member.fullName} · {member.email}
+                                  </option>
+                                ))}
+                            </select>
+                          )}
+                          {inv.clientMemberId && (
+                            <div className="mt-1 text-[10px] font-semibold text-[#124c2a] dark:text-[#4da46b]">
+                              Compte client mobile lié
+                            </div>
+                          )}
                           {inv.items && inv.items.length > 0 && (
                             <div className="mt-1 text-[11px] text-[#706052] dark:text-[#ada393]">
                               {inv.items.map((l) => `${l.quantity}× ${l.sku} (${l.name})`).join(' · ')}

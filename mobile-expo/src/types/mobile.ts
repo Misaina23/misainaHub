@@ -158,6 +158,66 @@ export interface MobileNotificationItem {
   createdAt: string;
 }
 
+export interface RentalListing {
+  id: string;
+  reference: string;
+  type: 'logement' | 'transport';
+  title: string;
+  description: string;
+  priceMga: number;
+  billingPeriod: 'jour' | 'mois' | 'trajet';
+  availability: 'available' | 'unavailable';
+  propertyNumber?: string;
+  vehicleType?: 'Moto' | 'Voiture' | 'Autre';
+  includesDriver?: boolean;
+  capacity?: number;
+  createdAt: string;
+}
+
+export interface RentalLease {
+  id: string;
+  clientRequestId?: string;
+  listingId: string;
+  tenantMemberId: string;
+  tenantName: string;
+  startsAt: string;
+  endsAt?: string;
+  billingPeriod: 'jour' | 'mois' | 'trajet';
+  priceMga: number;
+  status: 'active' | 'ended';
+  notes?: string;
+  createdAt: string;
+}
+
+export interface ClientServiceRequest {
+  id: string;
+  memberId: string;
+  memberName: string;
+  type: 'availability' | 'neighboring-room' | 'transport-booking';
+  listingId?: string;
+  message: string;
+  desiredDate?: string;
+  desiredEndDate?: string;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled';
+  adminResponse?: string;
+  createdAt: string;
+}
+
+export interface ClientPaymentSubmission {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  memberId: string;
+  memberName: string;
+  amountMga: number;
+  paymentMethod: 'MVola' | 'Orange Money' | 'Airtel Money' | 'Virement' | 'Espèces';
+  paymentReference: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  note?: string;
+  createdAt: string;
+  reviewedAt?: string;
+}
+
 export interface MobileErpState {
   id: string;
   slug: string;
@@ -201,10 +261,16 @@ export interface MobileErpState {
     id: string;
     invoiceNumber: string;
     clientName: string;
+    clientMemberId?: string;
     totalTtcMga: number;
+    amountPaidMga?: number;
     status: string;
     issuedAt: string;
   }>;
+  rentalListings?: RentalListing[];
+  rentalLeases?: RentalLease[];
+  clientServiceRequests?: ClientServiceRequest[];
+  clientPaymentSubmissions?: ClientPaymentSubmission[];
   mealProjects?: Array<{
     id: string;
     code: string;

@@ -60,13 +60,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
         <View style={styles.heroBlock}>
           <Text style={[styles.kicker, { color: palette.highlight }]}>
-            APK EMPLOYÉ · RH · DOCUMENTS
+            APK EMPLOYÉ · CLIENT · RH · DOCUMENTS
           </Text>
           <Text style={[styles.title, { color: palette.fg }]}>
             Votre quotidien RH &amp; terrain dans la poche.
           </Text>
           <Text style={[styles.subtitle, { color: palette.mutedFg }]}>
-            Réservée aux collaborateurs dont le compte est lié à un dossier employé dans MisainaHUB.
+            Les collaborateurs accèdent à leurs fonctions RH et documents. Les clients déjà enregistrés par leur organisation disposent d’un espace séparé pour leurs factures et demandes.
           </Text>
         </View>
 
@@ -182,7 +182,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </Text>
           <Text style={[styles.diffText, { color: palette.mutedFg }]}>
             • Plateforme Web : comptabilité PCG 2005, stocks, Big Data IA &amp; paramétrage RBAC.{'\n'}
-            • APK Mobile Expo : espace employé lié, accès limité aux informations RH personnelles et aux documents.
+            • APK Mobile Expo : espace employé limité aux RH/documents ou espace privé des clients déjà inscrits par l’organisation.
           </Text>
         </View>
 

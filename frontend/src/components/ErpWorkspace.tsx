@@ -38,6 +38,7 @@ import { EntraideModule } from './EntraideModule';
 import { FinanceLegalModule } from './FinanceLegalModule';
 import { HrManagementModule } from './HrManagementModule';
 import { computeIndicatorProgress, ProjectsMealModule } from './ProjectsMealModule';
+import { RentalsModule } from './RentalsModule';
 import { SalesCrmModule, type SalesQuickPrefill } from './SalesCrmModule';
 import { SELECTABLE_ERP_MODULES } from '../data/modules';
 import type {
@@ -54,6 +55,7 @@ export type WorkspaceSection =
   | 'dashboard'
   | 'hr'
   | 'sales'
+  | 'rentals'
   | 'inventory'
   | 'projects'
   | 'finance'
@@ -122,6 +124,7 @@ const NAV_ITEMS: Array<{
   { id: 'dashboard', label: 'Tableau de bord', icon: LayoutDashboard },
   { id: 'hr', label: 'RH & Paie IRSA', icon: Users, resource: 'rh_paie', moduleKey: 'hr' },
   { id: 'sales', label: 'Ventes & Ariary', icon: CreditCard, resource: 'ventes_factures', moduleKey: 'sales' },
+  { id: 'rentals', label: 'Locations & Transport', icon: Building2, resource: 'ventes_factures', moduleKey: 'sales' },
   { id: 'inventory', label: 'Achats & Stocks', icon: Package, resource: 'achats_stocks', moduleKey: 'inventory' },
   { id: 'projects', label: 'Projets Kanban', icon: FolderKanban, resource: 'projets_kanban', moduleKey: 'projects' },
   { id: 'finance', label: 'Finance & Audit', icon: Scale, resource: 'finance_juridique', moduleKey: 'finance' },
@@ -1085,6 +1088,23 @@ export const ErpWorkspace: React.FC<ErpWorkspaceProps> = ({
                     quickPrefill={salesQuickPrefill}
                     onRunAction={runModuleAction}
                     onNavigateDocuments={() => onChangeSection('documents')}
+                  />
+                ))}
+
+              {activeSection === 'rentals' &&
+                (!hasModule('sales') ? (
+                  renderModuleDisabled('Locations & Transport')
+                ) : !can('ventes_factures', 'read') ? (
+                  renderPermissionRestricted('Locations & Transport')
+                ) : (
+                  <RentalsModule
+                    erpState={erpState}
+                    canCreate={can('ventes_factures', 'create')}
+                    canUpdate={can('ventes_factures', 'update')}
+                    canDelete={can('ventes_factures', 'delete')}
+                    canApprove={can('ventes_factures', 'approve')}
+                    busyAction={busyAction}
+                    onRunAction={runModuleAction}
                   />
                 ))}
 
